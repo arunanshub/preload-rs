@@ -1,0 +1,15 @@
+target/
+io/out/*.strace
+io/out/*.exec
+io/out/fan.record
+io/out/*.log
+io/out/*.pid
+io/out/psi.txt
+e2e/*.log
+io/cachestat
+io/fadvise
+io/fadvise_chunked
+io/fadvise_paced
+io/fan
+io/ranges
+io/psitrig

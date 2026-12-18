@@ -1,0 +1,19 @@
+[package]
+name = "preload-sim"
+version = "0.0.0"
+edition = "2024"
+publish = false
+description = "Offline replay simulator for preload-rs prediction quality experiments"
+
+# Standalone workspace: NOT a member of the main preload-rs workspace, so it
+# does not affect CI, `cargo test --workspace`, or the main Cargo.lock.
+[workspace]
+
+[dependencies]
+orchestrator = { path = "../../crates/orchestrator" }
+config = { path = "../../crates/config" }
+libc = "0.2"
+
+[profile.release]
+opt-level = 3
+debug = false

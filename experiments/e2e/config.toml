@@ -1,0 +1,13 @@
+[model]
+cycle = 2
+[system]
+exeprefix = ["/"]
+mapprefix = ["/"]
+[persistence]
+save_on_shutdown = false
+
+[model.memory]
+# ~480 MiB budget on this 16 GiB box: less than everything known (~1 GiB), more than chromium (~410 MiB)
+memtotal = 3
+memfree = 0
+memcached = 0

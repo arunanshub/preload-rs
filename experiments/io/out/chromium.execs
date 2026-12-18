@@ -1,0 +1,6 @@
+/opt/pw-browsers/chromium-1243/chrome-linux64/chrome
+/opt/pw-browsers/chromium-1243/real/chrome-linux64/chrome
+/opt/pw-browsers/chromium-1243/real/chrome-linux64/chrome_crashpad_handler
+/opt/pw-browsers/network-process-on-tmp.sh
+/usr/bin/bash
+/usr/bin/stat

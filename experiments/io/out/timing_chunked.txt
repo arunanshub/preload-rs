@@ -1,0 +1,7 @@
+app           cold_ms  warm_ms   pf_mm_ms  pf_all_ms     pf_mm_MB      pf_mm_s
+chrome            756      334        345        339          418          490
+chromium          759      321        350        345          418          949
+libreoffice       628      312        358        314          246          782
+javac             862      621        693        602          189          680
+node              117       38         44         38          129          673
+python            168      104        155         98           33          575

@@ -1,0 +1,42 @@
+--- crates/orchestrator/src/prefetch/prefetcher.rs	2026-12-18 16:03:51.474583177 +0000
++++ crates/orchestrator/src/prefetch/prefetcher.rs	2026-12-18 19:51:42.789276310 +0000
+@@ -40,13 +40,16 @@
+             .read(true)
+             .custom_flags(libc::O_NOCTTY | libc::O_NOATIME)
+             .open(path)?;
+-        nix::fcntl::posix_fadvise(
+-            &file,
+-            offset,
+-            length,
+-            PosixFadviseAdvice::POSIX_FADV_WILLNEED,
+-        )
+-        .map_err(std::io::Error::other)?;
++        // EXPERIMENT: the kernel caps one WILLNEED request at max(io_pages, ra_pages); issue <=128KiB chunks.
++        const CHUNK: i64 = 128 * 1024;
++        let end = offset + length;
++        let mut off = offset;
++        while off < end {
++            let len = CHUNK.min(end - off);
++            nix::fcntl::posix_fadvise(&file, off, len, PosixFadviseAdvice::POSIX_FADV_WILLNEED)
++                .map_err(std::io::Error::other)?;
++            off += len;
++        }
+         Ok(())
+     }
+ }
+--- crates/orchestrator/src/observation/procfs_scanner.rs	2026-12-18 16:03:51.474282932 +0000
++++ crates/orchestrator/src/observation/procfs_scanner.rs	2026-12-18 19:58:55.504062955 +0000
+@@ -32,9 +32,10 @@
+         let pageout = vm.get("pgpgout").map(|v| v * page / 1024).unwrap_or(0);
+ 
+         Ok(MemStat {
+-            total: mem.mem_total,
+-            free: mem.mem_free,
+-            cached: mem.cached,
++            // EXPERIMENT: procfs reports bytes; MemStat is documented/used as kB.
++            total: mem.mem_total / 1024,
++            free: mem.mem_free / 1024,
++            cached: mem.cached / 1024,
+             pagein,
+             pageout,
+         })

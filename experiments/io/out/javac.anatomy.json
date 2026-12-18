@@ -1,0 +1,74 @@
+{
+ "mmapped_files": 17,
+ "mmapped_file_bytes": 190035733,
+ "readonly_files": 7,
+ "readonly_read_bytes": 81325,
+ "readonly_file_bytes": 78473,
+ "opened_untouched": 3,
+ "stat_calls": 156,
+ "getdents_calls": 6,
+ "top_readonly": [
+  [
+   73719,
+   "/etc/java-21-openjdk/security/java.security"
+  ],
+  [
+   5584,
+   "/etc/passwd"
+  ],
+  [
+   1212,
+   "/usr/lib/jvm/java-21-openjdk-amd64/release"
+  ],
+  [
+   494,
+   "/etc/nsswitch.conf"
+  ],
+  [
+   174,
+   "/usr/share/zoneinfo/Etc/UTC"
+  ],
+  [
+   88,
+   "/workspace/preload-rs/experiments/io/Hello.java"
+  ],
+  [
+   54,
+   "/etc/java-21-openjdk/jvm-amd64.cfg"
+  ]
+ ],
+ "readonly_files_list": [
+  "/etc/java-21-openjdk/jvm-amd64.cfg",
+  "/etc/java-21-openjdk/security/java.security",
+  "/etc/nsswitch.conf",
+  "/etc/passwd",
+  "/usr/lib/jvm/java-21-openjdk-amd64/release",
+  "/usr/share/zoneinfo/Etc/UTC",
+  "/workspace/preload-rs/experiments/io/Hello.java"
+ ],
+ "mmapped_files_list": [
+  "/etc/ld.so.cache",
+  "/tmp/hsperfdata_root/1256",
+  "/usr/bin/bash",
+  "/usr/lib/jvm/java-21-openjdk-amd64/bin/javac",
+  "/usr/lib/jvm/java-21-openjdk-amd64/lib/libjava.so",
+  "/usr/lib/jvm/java-21-openjdk-amd64/lib/libjimage.so",
+  "/usr/lib/jvm/java-21-openjdk-amd64/lib/libjli.so",
+  "/usr/lib/jvm/java-21-openjdk-amd64/lib/libjsvml.so",
+  "/usr/lib/jvm/java-21-openjdk-amd64/lib/libnet.so",
+  "/usr/lib/jvm/java-21-openjdk-amd64/lib/libnio.so",
+  "/usr/lib/jvm/java-21-openjdk-amd64/lib/modules",
+  "/usr/lib/jvm/java-21-openjdk-amd64/lib/server/classes.jsa",
+  "/usr/lib/jvm/java-21-openjdk-amd64/lib/server/libjvm.so",
+  "/usr/lib/x86_64-linux-gnu/libc.so.6",
+  "/usr/lib/x86_64-linux-gnu/libgcc_s.so.1",
+  "/usr/lib/x86_64-linux-gnu/libm.so.6",
+  "/usr/lib/x86_64-linux-gnu/libstdc++.so.6.0.33",
+  "/usr/lib/x86_64-linux-gnu/libtinfo.so.6.4",
+  "/usr/lib/x86_64-linux-gnu/libz.so.1.3"
+ ],
+ "execs": [
+  "/usr/bin/bash",
+  "/usr/lib/jvm/java-21-openjdk-amd64/bin/javac"
+ ]
+}

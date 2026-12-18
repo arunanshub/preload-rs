@@ -1,0 +1,34 @@
+{
+ "mmapped_files": 8,
+ "mmapped_file_bytes": 127104080,
+ "readonly_files": 1,
+ "readonly_read_bytes": 12324,
+ "readonly_file_bytes": 12324,
+ "opened_untouched": 0,
+ "stat_calls": 29,
+ "getdents_calls": 0,
+ "top_readonly": [
+  [
+   12324,
+   "/etc/ssl/openssl.cnf"
+  ]
+ ],
+ "readonly_files_list": [
+  "/etc/ssl/openssl.cnf"
+ ],
+ "mmapped_files_list": [
+  "/etc/ld.so.cache",
+  "/opt/node22/bin/node",
+  "/usr/bin/bash",
+  "/usr/lib/x86_64-linux-gnu/libc.so.6",
+  "/usr/lib/x86_64-linux-gnu/libdl.so.2",
+  "/usr/lib/x86_64-linux-gnu/libgcc_s.so.1",
+  "/usr/lib/x86_64-linux-gnu/libm.so.6",
+  "/usr/lib/x86_64-linux-gnu/libpthread.so.0",
+  "/usr/lib/x86_64-linux-gnu/libtinfo.so.6.4"
+ ],
+ "execs": [
+  "/opt/node22/bin/node",
+  "/usr/bin/bash"
+ ]
+}
