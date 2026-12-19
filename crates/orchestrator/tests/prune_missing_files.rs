@@ -72,6 +72,7 @@ async fn upgraded_libraries_and_removed_apps_are_forgotten() {
         prefetcher: Box::new(NoopPrefetcher),
         repo: Box::new(NoopRepository),
         clock: Box::new(SystemClock),
+        residency: Box::new(orchestrator::NoopResidencyProbe),
     };
     let mut engine = PreloadEngine::new(config, services).await.unwrap();
     engine.tick().await.unwrap();

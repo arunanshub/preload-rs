@@ -5,6 +5,8 @@ layout, runtime design, contracts, and how to work on the codebase.
 
 ## Repository layout
 
+- `crates/cachestat` — safe wrapper for the `cachestat(2)` system call; the
+  only crate with `unsafe` code.
 - `crates/cli` — binary entrypoint and CLI parsing.
 - `crates/config` — configuration types + TOML loading/merging.
 - `crates/orchestrator` — core engine, model, prediction, planning, and
@@ -133,7 +135,9 @@ cargo-mutants.
 
 ## Working conventions
 
-- **No unsafe:** every crate has `#![forbid(unsafe_code)]`.
+- **No unsafe:** every crate has `#![forbid(unsafe_code)]` except
+  `cachestat`, which wraps one system call that no Rust library offers yet.
+  Keep new `unsafe` code there, small, and with a `// SAFETY:` comment.
 - **Logging:** use `tracing` macros (not `println!`).
 - **Error handling:** avoid `unwrap`, use `Result<T, E>`.
 - **Formatting/lints/tests:**

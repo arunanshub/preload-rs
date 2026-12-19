@@ -46,6 +46,7 @@ async fn main() -> anyhow::Result<()> {
         prefetcher: reload_bundle.prefetcher,
         repo,
         clock: Box::new(SystemClock),
+        residency: Box::new(orchestrator::CachestatProbe),
     };
 
     let mut engine = PreloadEngine::load(config, services).await?;

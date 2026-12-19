@@ -3,6 +3,7 @@
 use crate::clock::Clock;
 use crate::domain::{ExeKey, MapSegment, MarkovState, MemStat};
 use crate::error::Error;
+use crate::metrics::{HitRateTotals, HitRateTracker, LaunchHit, ResidencyProbe};
 use crate::observation::{AdmissionPolicy, ModelDelta, ModelUpdater, ObservationEvent, Scanner};
 use crate::persistence::{
     ExeMapRecord, ExeRecord, MapRecord, MarkovRecord, SNAPSHOT_SCHEMA_VERSION, SnapshotMeta,
@@ -26,6 +27,7 @@ pub struct Services {
     pub prefetcher: Box<dyn Prefetcher + Send + Sync>,
     pub repo: Box<dyn StateRepository + Send + Sync>,
     pub clock: Box<dyn Clock + Send + Sync>,
+    pub residency: Box<dyn ResidencyProbe + Send + Sync>,
 }
 
 pub struct ReloadBundle {
@@ -50,6 +52,9 @@ pub struct TickReport {
     pub prediction: crate::prediction::PredictionSummary,
     pub prefetch: PrefetchReport,
     pub memstat: Option<MemStat>,
+    /// Apps that started since the last tick, with how much of their files
+    /// was in memory. Empty unless `system.measure_hit_rate` is set.
+    pub launches: Vec<LaunchHit>,
 }
 
 pub struct PreloadEngine {
@@ -59,6 +64,7 @@ pub struct PreloadEngine {
     scan_id: u64,
     last_save: Instant,
     last_maintenance: Instant,
+    hit_rate: HitRateTracker,
 }
 
 /// How often the run loop forgets exes and maps whose files are gone.
@@ -75,6 +81,7 @@ impl PreloadEngine {
             scan_id: 0,
             last_save: now,
             last_maintenance: now,
+            hit_rate: HitRateTracker::default(),
         })
     }
 
@@ -90,6 +97,7 @@ impl PreloadEngine {
             scan_id: 0,
             last_save: now,
             last_maintenance: now,
+            hit_rate: HitRateTracker::default(),
         };
         engine.prune_missing_files();
         Ok(engine)
@@ -131,6 +139,20 @@ impl PreloadEngine {
             ModelDelta::default()
         };
 
+        let launches = if self.config.system.measure_hit_rate {
+            self.hit_rate.score(&self.stores, &model_delta.running_now)
+        } else {
+            Vec::new()
+        };
+        for launch in &launches {
+            info!(
+                exe = ?launch.exe.path(),
+                mapped_bytes = launch.mapped_bytes,
+                resident_bytes = launch.resident_bytes,
+                "app started"
+            );
+        }
+
         let prediction = if self.config.system.dopredict {
             self.services.predictor.predict(&self.stores)
         } else {
@@ -157,6 +179,15 @@ impl PreloadEngine {
 
         let prefetch = self.services.prefetcher.execute(&plan, &self.stores).await;
 
+        // Record what is in memory now, before the next scan finds which
+        // apps started, so their launches can be scored against it.
+        if self.config.system.measure_hit_rate {
+            self.hit_rate
+                .sample(&self.stores, self.services.residency.as_ref());
+        } else {
+            self.hit_rate.discard_sample();
+        }
+
         // Advance model time by one cycle.
         self.stores.model_time = self
             .stores
@@ -169,6 +200,7 @@ impl PreloadEngine {
             prediction: prediction.summarize(),
             prefetch,
             memstat,
+            launches,
         })
     }
 
@@ -253,6 +285,11 @@ impl PreloadEngine {
         report
     }
 
+    /// Launches scored since the engine started.
+    pub fn hit_rate(&self) -> HitRateTotals {
+        self.hit_rate.totals()
+    }
+
     /// Read-only access to in-memory stores (useful for tests).
     pub fn stores(&self) -> &Stores {
         &self.stores
@@ -308,6 +345,13 @@ impl PreloadEngine {
             active_count,
             model_time = self.stores.model_time,
             "state summary"
+        );
+        let hit_rate = self.hit_rate.totals();
+        info!(
+            launches = hit_rate.launches,
+            mapped_bytes = hit_rate.mapped_bytes,
+            resident_bytes = hit_rate.resident_bytes,
+            "prefetch hit rate"
         );
         if let Some(stats) = self.services.admission.stats() {
             info!(?stats, "admission policy stats");
@@ -777,6 +821,7 @@ mod tests {
             }),
             repo: Box::new(NoopRepository),
             clock: Box::new(crate::clock::SystemClock),
+            residency: Box::new(crate::metrics::NoopResidencyProbe),
         };
 
         let mut engine = PreloadEngine::new(config.clone(), services)

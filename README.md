@@ -27,6 +27,7 @@ resources are available.
 
 `preload-rs` has been divided into the following crates, with each crate serving a specific purpose. They are:
 
+- `cachestat`: A safe wrapper for the `cachestat(2)` system call, used to measure how much of each app is in memory. It is a library, and the only crate with `unsafe` code.
 - `cli`: Responsible for launching `preload-rs` process. It is a binary crate.
 - `config`: Manages configuration for `preload-rs`. It is a library.
 - `orchestrator`: Manages core functionality and persistence. It is a library.

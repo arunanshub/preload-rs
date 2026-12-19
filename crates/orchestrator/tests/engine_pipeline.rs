@@ -147,6 +147,7 @@ async fn engine_tick_flows_through_pipeline() {
         prefetcher: Box::new(spy),
         repo: Box::new(NoopRepository),
         clock: Box::new(SystemClock),
+        residency: Box::new(orchestrator::NoopResidencyProbe),
     };
 
     let mut engine = PreloadEngine::new(config, services).await.unwrap();
@@ -222,6 +223,7 @@ async fn engine_persists_and_loads_state() {
         prefetcher: Box::new(NoopPrefetcher),
         repo: Box::new(repo),
         clock: Box::new(SystemClock),
+        residency: Box::new(orchestrator::NoopResidencyProbe),
     };
 
     let mut engine = PreloadEngine::new(config.clone(), services).await.unwrap();
@@ -245,6 +247,7 @@ async fn engine_persists_and_loads_state() {
         prefetcher: Box::new(NoopPrefetcher),
         repo: Box::new(repo),
         clock: Box::new(SystemClock),
+        residency: Box::new(orchestrator::NoopResidencyProbe),
     };
 
     let engine = PreloadEngine::load(config, services).await.unwrap();

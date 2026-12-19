@@ -29,6 +29,7 @@ async fn procfs_scanner_observes_current_exe() {
         prefetcher: Box::new(NoopPrefetcher),
         repo: Box::new(NoopRepository),
         clock: Box::new(SystemClock),
+        residency: Box::new(orchestrator::NoopResidencyProbe),
     };
 
     let mut engine = PreloadEngine::new(config, services).await.unwrap();
