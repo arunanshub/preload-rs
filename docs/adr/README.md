@@ -35,6 +35,7 @@ them to learn why preload-rs works the way it does before you change it.
 | [0008](0008-restart-restores-the-model.md) | A restart carries on with the same model | #327 |
 | [0009](0009-time-of-day.md) | Expect apps at the hours they usually start | #328 |
 | [0010](0010-app-identity.md) | Know which app a process is, inside a sandbox or an interpreter | #330 |
+| [0011](0011-fuzzing.md) | Fuzz the code that reads untrusted input | #331 |
 
 ## Adding a record
 

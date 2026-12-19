@@ -1,0 +1,3 @@
+{"type":"header","format":"preload-rs trace","version":3}
+{"type":"maps","id":0,"maps":[{"path":"/x","offset":0,"length":18446744073709551615}]}
+{"type":"scan","time":20,"scan_id":1,"procs":[{"exe":"/x","pid":7,"maps":0,"touched":[{"path":"/x","offset":0,"length":18446744073709551615,"blocks":[[0,281474976710655]]}]}],"mem":null,"warnings":[]}

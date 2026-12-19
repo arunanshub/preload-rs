@@ -8,6 +8,14 @@
 /// record the kernel's choice, not the app's.
 pub const TOUCH_BLOCK: u64 = 64 * 1024;
 
+/// The most blocks a map may have for preload to keep its touched blocks:
+/// those of a 64 GiB map, in a bitmap of 128 KiB.
+///
+/// The scanner reads at most `PAGES_PER_SCAN` pagemap entries in a scan, so
+/// it never samples a longer map, even with 64 KiB pages. A trace that claims
+/// one did is not one preload recorded.
+pub const MAX_TOUCHED_BLOCKS: u64 = 1 << 20;
+
 /// The blocks of a map that its processes have touched, counted from the
 /// start of the map: block `i` covers the map's bytes
 /// `[i * TOUCH_BLOCK, (i + 1) * TOUCH_BLOCK)`.
@@ -79,10 +87,14 @@ impl TouchedBlocks {
     }
 
     /// Blocks from runs of `(first block, count)`. Returns `None` if a run
-    /// reaches past a map of `map_length` bytes, so that a corrupt or hostile
-    /// input cannot make preload allocate more than the map's own bitmap.
+    /// reaches past a map of `map_length` bytes, or the map has more than
+    /// [`MAX_TOUCHED_BLOCKS`], so that a corrupt or hostile input cannot make
+    /// preload allocate more than a sampled map's bitmap.
     pub fn from_runs(runs: &[(u64, u64)], map_length: u64) -> Option<Self> {
         let blocks = map_length.div_ceil(TOUCH_BLOCK);
+        if blocks > MAX_TOUCHED_BLOCKS {
+            return None;
+        }
         let mut touched = Self::default();
         for &(first, count) in runs {
             if first.checked_add(count)? > blocks {
@@ -174,6 +186,18 @@ mod tests {
         assert_eq!(TouchedBlocks::from_runs(&[(9, 2)], map_length), None);
         assert_eq!(TouchedBlocks::from_runs(&[(u64::MAX, 2)], map_length), None);
         assert!(TouchedBlocks::from_runs(&[(9, 1)], map_length).is_some());
+
+        // The map's length comes from the same input, so it is bounded too.
+        let longest = MAX_TOUCHED_BLOCKS * TOUCH_BLOCK;
+        assert!(
+            TouchedBlocks::from_runs(&[(MAX_TOUCHED_BLOCKS - 1, 1)], longest).is_some(),
+            "the longest map preload samples keeps its blocks"
+        );
+        assert_eq!(
+            TouchedBlocks::from_runs(&[(0, 1)], longest + 1),
+            None,
+            "a longer map would need a bitmap preload never records"
+        );
 
         let mut eleven = TouchedBlocks::default();
         eleven.insert(10);

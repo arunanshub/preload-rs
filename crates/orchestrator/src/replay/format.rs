@@ -360,10 +360,20 @@ impl<R: BufRead> TraceReader<R> {
                 });
             }
             for map in proc.touched {
+                // The writer records only maps the process maps, so anything
+                // else is a trace no scan produced.
+                if !maps.iter().any(|seen| {
+                    (&seen.path, seen.offset, seen.length) == (&map.path, map.offset, map.length)
+                }) {
+                    return Err(Error::Trace(format!(
+                        "touched blocks of {:?} at offset {}, which {:?} does not map",
+                        map.path, map.offset, proc.exe
+                    )));
+                }
                 let blocks =
                     TouchedBlocks::from_runs(&map.blocks, map.length).ok_or_else(|| {
                         Error::Trace(format!(
-                            "touched blocks past the end of {:?} at offset {}",
+                            "touched blocks that do not fit {:?} at offset {}",
                             map.path, map.offset
                         ))
                     })?;

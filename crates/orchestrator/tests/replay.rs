@@ -352,6 +352,8 @@ fn the_writer_refuses_observations_it_could_not_replay() {
 fn the_reader_rejects_a_trace_it_cannot_replay_exactly() {
     let header = r#"{"type":"header","format":"preload-rs trace","version":1}"#;
     let maps = r#"{"type":"maps","id":0,"maps":[]}"#;
+    let vim_maps =
+        r#"{"type":"maps","id":0,"maps":[{"path":"/usr/bin/vim","offset":0,"length":65536}]}"#;
     let scan = r#"{"type":"scan","time":20,"scan_id":1,"procs":[{"exe":"/usr/bin/vim","pid":7,"maps":0}],"mem":null,"warnings":[]}"#;
     let cases = [
         (
@@ -379,10 +381,29 @@ fn the_reader_rejects_a_trace_it_cannot_replay_exactly() {
         // whatever the trace asks for.
         (
             format!(
-                "{header}\n{maps}\n{}\n",
+                "{header}\n{vim_maps}\n{}\n",
                 r#"{"type":"scan","time":20,"scan_id":1,"procs":[{"exe":"/usr/bin/vim","pid":7,"maps":0,"touched":[{"path":"/usr/bin/vim","offset":0,"length":65536,"blocks":[[0,2]]}]}],"mem":null,"warnings":[]}"#
             ),
-            r#"invalid trace: line 3: touched blocks past the end of "/usr/bin/vim" at offset 0"#,
+            r#"invalid trace: line 3: touched blocks that do not fit "/usr/bin/vim" at offset 0"#,
+        ),
+        // Found by fuzzing the reader: a map far longer than any preload
+        // samples made a 400-byte trace allocate terabytes for its bitmap.
+        (
+            format!(
+                "{header}\n{}\n{}\n",
+                r#"{"type":"maps","id":0,"maps":[{"path":"/x","offset":0,"length":18446744073709551615}]}"#,
+                r#"{"type":"scan","time":20,"scan_id":1,"procs":[{"exe":"/x","pid":7,"maps":0,"touched":[{"path":"/x","offset":0,"length":18446744073709551615,"blocks":[[0,1]]}]}],"mem":null,"warnings":[]}"#
+            ),
+            r#"invalid trace: line 3: touched blocks that do not fit "/x" at offset 0"#,
+        ),
+        // Found by the trace_reader fuzz target: blocks of a map the process
+        // does not map would be applied to whichever app does map it.
+        (
+            format!(
+                "{header}\n{vim_maps}\n{}\n",
+                r#"{"type":"scan","time":20,"scan_id":1,"procs":[{"exe":"/usr/bin/vim","pid":7,"maps":0,"touched":[{"path":"/usr/lib/libc.so.6","offset":0,"length":65536,"blocks":[[0,1]]}]}],"mem":null,"warnings":[]}"#
+            ),
+            r#"invalid trace: line 3: touched blocks of "/usr/lib/libc.so.6" at offset 0, which "/usr/bin/vim" does not map"#,
         ),
         (
             format!(

@@ -1,0 +1,7 @@
+{"type":"header","format":"preload-rs trace","version":3}
+{"type":"maps","id":0,"maps":[{"path":"/usr/bin/vim","offset":0,"length":4096},{"path":"/usr/lib/libc.so.6","offset":0,"length":200000}]}
+{"type":"scan","time":20,"scan_id":1,"procs":[{"exe":"/usr/bin/vim","pid":7,"maps":0,"touched":[{"path":"/usr/lib/libc.so.6","offset":0,"length":200000,"blocks":[[0,2]]}]}],"mem":{"total":16000000,"available":8000000,"free":1000000,"cached":4000000,"pagein":10,"pageout":2},"hour":33,"warnings":[]}
+{"type":"scan","time":40,"scan_id":2,"procs":[{"exe":"/usr/bin/vim","pid":7,"maps":0}],"mem":null,"warnings":[]}
+{"type":"header","format":"preload-rs trace","version":1}
+{"type":"maps","id":0,"maps":[]}
+{"type":"scan","time":60,"scan_id":3,"procs":[{"exe":"/usr/bin/true","pid":9,"maps":0}],"mem":null,"warnings":[]}

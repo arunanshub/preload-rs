@@ -2,7 +2,7 @@
 
 use super::identity::{Mount, is_interpreter, script_argument, translated_paths};
 use super::pagemap::touched_blocks;
-use crate::domain::{HourOfWeek, MapKey, MapSegment, MemStat};
+use crate::domain::{HourOfWeek, MAX_TOUCHED_BLOCKS, MapKey, MapSegment, MemStat, TOUCH_BLOCK};
 use crate::error::Error;
 use crate::observation::{Observation, ObservationEvent, ScanWarning, Scanner};
 use jiff::ZonedDateTime;
@@ -124,6 +124,10 @@ struct TouchSampling {
 /// makes a scan slow: 8 MiB of entries, covering 4 GiB of mappings with
 /// 4 KiB pages.
 pub const PAGES_PER_SCAN: u64 = 1 << 20;
+
+// Traces reject touched maps longer than MAX_TOUCHED_BLOCKS, so the scanner
+// must never sample one, with pages of up to 64 KiB.
+const _: () = assert!(PAGES_PER_SCAN * 64 * 1024 <= MAX_TOUCHED_BLOCKS * TOUCH_BLOCK);
 
 impl ProcfsScanner {
     pub fn new() -> Self {

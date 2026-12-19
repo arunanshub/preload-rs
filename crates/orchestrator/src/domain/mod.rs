@@ -14,4 +14,4 @@ pub use launch_hours::{HOURS_PER_WEEK, HourCounts, HourOfWeek};
 pub use map_segment::MapSegment;
 pub use markov::{MarkovEdge, MarkovState};
 pub use memstat::MemStat;
-pub use touched::{TOUCH_BLOCK, TouchedBlocks};
+pub use touched::{MAX_TOUCHED_BLOCKS, TOUCH_BLOCK, TouchedBlocks};
