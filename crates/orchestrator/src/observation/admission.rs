@@ -53,7 +53,6 @@ pub struct DefaultAdmissionPolicy {
     cache_hits: AtomicU64,
     cache_misses: AtomicU64,
     cache_inserts: AtomicU64,
-    cache_invalidations: AtomicU64,
 }
 
 impl DefaultAdmissionPolicy {
@@ -81,7 +80,6 @@ impl DefaultAdmissionPolicy {
             cache_hits: AtomicU64::new(0),
             cache_misses: AtomicU64::new(0),
             cache_inserts: AtomicU64::new(0),
-            cache_invalidations: AtomicU64::new(0),
         }
     }
 
@@ -120,7 +118,6 @@ impl Clone for DefaultAdmissionPolicy {
             cache_hits: AtomicU64::new(0),
             cache_misses: AtomicU64::new(0),
             cache_inserts: AtomicU64::new(0),
-            cache_invalidations: AtomicU64::new(0),
         }
     }
 }
@@ -170,7 +167,6 @@ impl AdmissionPolicy for DefaultAdmissionPolicy {
         } else {
             Completeness::Partial
         };
-        self.cache_clear(&candidate.path);
         AdmissionDecision::Accept { completeness }
     }
 
@@ -187,7 +183,6 @@ impl AdmissionPolicy for DefaultAdmissionPolicy {
             cache_hits: self.cache_hits.load(Ordering::Relaxed),
             cache_misses: self.cache_misses.load(Ordering::Relaxed),
             cache_inserts: self.cache_inserts.load(Ordering::Relaxed),
-            cache_invalidations: self.cache_invalidations.load(Ordering::Relaxed),
             cache_entries: entries,
             cache_capacity: self.cache_capacity,
             cache_ttl: self.cache_ttl,
@@ -202,13 +197,6 @@ impl DefaultAdmissionPolicy {
             self.cache_inserts.fetch_add(1, Ordering::Relaxed);
         }
     }
-
-    fn cache_clear(&self, path: &Path) {
-        if let Some(cache) = &self.cache {
-            cache.invalidate(path);
-            self.cache_invalidations.fetch_add(1, Ordering::Relaxed);
-        }
-    }
 }
 
 #[derive(Debug, Clone)]
@@ -217,7 +205,6 @@ pub struct AdmissionPolicyStats {
     pub cache_hits: u64,
     pub cache_misses: u64,
     pub cache_inserts: u64,
-    pub cache_invalidations: u64,
     pub cache_entries: u64,
     pub cache_capacity: usize,
     pub cache_ttl: Duration,
