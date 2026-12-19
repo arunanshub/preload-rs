@@ -206,12 +206,19 @@ fn planner_sorts_by_inode_with_score_tiebreak() {
     let planner = GreedyPrefetchPlanner::new(&config);
     let mut stores = Stores::default();
 
-    let map_a = stores.ensure_map(MapSegment::new(&path_a, 0, 1024, 0));
-    let map_b = stores.ensure_map(MapSegment::new(&path_b, 0, 1024, 0));
+    // The map in the file with the lower inode sits further into its file, so
+    // an order by offset or block would put it second.
+    let (low_path, high_path) = if inode_a < inode_b {
+        (&path_a, &path_b)
+    } else {
+        (&path_b, &path_a)
+    };
+    let low = stores.ensure_map(MapSegment::new(low_path, 8192, 1024, 0));
+    let high = stores.ensure_map(MapSegment::new(high_path, 0, 1024, 0));
 
     let mut prediction = Prediction::default();
-    prediction.map_scores.insert(map_a, 1.0);
-    prediction.map_scores.insert(map_b, 1.0);
+    prediction.map_scores.insert(low, 1.0);
+    prediction.map_scores.insert(high, 1.0);
 
     let mem = MemStat {
         total: 0,
@@ -224,12 +231,40 @@ fn planner_sorts_by_inode_with_score_tiebreak() {
 
     let plan = planner.plan(&prediction, &stores, &mem);
 
-    let expected = if inode_a <= inode_b {
-        vec![map_a, map_b]
-    } else {
-        vec![map_b, map_a]
+    assert_eq!(plan.maps, vec![low, high]);
+}
+
+/// The budget is a weighted sum of the memory figures, as in the thesis:
+/// max(0, total*memtotal + free*memfree + available*memavailable) + cached*memcached,
+/// with each weight a percentage. A wrong term would prefetch too much and push
+/// the user's own data out of the page cache, or too little to help.
+#[test]
+fn budget_weighs_each_memory_figure() {
+    let mem = MemStat {
+        total: 1000,
+        free: 100,
+        cached: 300,
+        available: 500,
+        pagein: 0,
+        pageout: 0,
     };
-    assert_eq!(plan.maps, expected);
+    let budget_kib = |memtotal, memfree, memavailable, memcached| {
+        let mut config = Config::default();
+        config.model.memory = MemoryPolicy {
+            memtotal,
+            memfree,
+            memcached,
+            memavailable,
+        };
+        let planner = GreedyPrefetchPlanner::new(&config);
+        let plan = planner.plan(&Prediction::default(), &Stores::default(), &mem);
+        plan.budget_bytes / 1024
+    };
+
+    // -100 + 50 + 100 = 50, plus 30 from the page cache.
+    assert_eq!(budget_kib(-10, 50, 20, 10), 80);
+    // A negative sum is floored at zero before the page cache is added.
+    assert_eq!(budget_kib(-50, 0, 0, 10), 30);
 }
 
 #[test]

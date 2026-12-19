@@ -252,6 +252,9 @@ mod tests {
         for exe in ["/usr/sbin/sshd", "/home/user/a.out", "/tmp/x"] {
             assert!(!policy.allow_exe(Path::new(exe)), "{exe} admitted");
         }
+        for map in ["/home/user/.cache/app/blob.so", "/tmp/x.so"] {
+            assert!(!policy.allow_map(Path::new(map)), "{map} admitted");
+        }
     }
 
     #[test]
@@ -261,6 +264,24 @@ mod tests {
         let path_deny = Path::new("/usr/bin/deny/app");
         assert!(DefaultAdmissionPolicy::accept_path(path_allow, &prefixes));
         assert!(!DefaultAdmissionPolicy::accept_path(path_deny, &prefixes));
+    }
+
+    /// Config files merge, so the same prefix can end up both allowed and
+    /// denied, for example when a user's file denies a directory that the
+    /// system file allows. The denial must win.
+    #[test]
+    fn a_prefix_both_allowed_and_denied_is_denied() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("preload.toml");
+        std::fs::write(
+            &path,
+            "[system]\nexeprefix = [\"/opt/\", \"!/opt/\"]\nmapprefix = [\"/opt/\", \"!/opt/\"]\n",
+        )
+        .unwrap();
+        let policy = DefaultAdmissionPolicy::new(&Config::load(&path).unwrap());
+
+        assert!(!policy.allow_exe(Path::new("/opt/app/bin")));
+        assert!(!policy.allow_map(Path::new("/opt/app/lib.so")));
     }
 
     #[test]

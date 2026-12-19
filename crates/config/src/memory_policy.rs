@@ -45,11 +45,14 @@ mod tests {
     proptest! {
         #[test]
         fn clamp_limits_values(a in -1000i32..1000, b in -1000i32..1000, c in -1000i32..1000, d in -1000i32..1000) {
+            // A weight is a percentage: one inside ±100 is kept as given, one
+            // outside moves to the nearer bound.
+            let nearest = |v: i32| match v { -100..=100 => v, 101.. => 100, _ => -100 };
             let policy = MemoryPolicy { memtotal: a, memfree: b, memcached: c, memavailable: d }.clamp();
-            prop_assert!((-100..=100).contains(&policy.memtotal));
-            prop_assert!((-100..=100).contains(&policy.memfree));
-            prop_assert!((-100..=100).contains(&policy.memcached));
-            prop_assert!((-100..=100).contains(&policy.memavailable));
+            prop_assert_eq!(policy.memtotal, nearest(a));
+            prop_assert_eq!(policy.memfree, nearest(b));
+            prop_assert_eq!(policy.memcached, nearest(c));
+            prop_assert_eq!(policy.memavailable, nearest(d));
         }
     }
 }

@@ -132,11 +132,6 @@ impl PrefetchPlanner for GreedyPrefetchPlanner {
                     .map(|item| {
                         let key = stores.maps.get(item.id).and_then(|map| {
                             self.sort_meta(item.id, map).map(|meta| match self.sort {
-                                SortStrategy::Block => SortKey::Block(BlockKey {
-                                    device: meta.device,
-                                    block: meta.block,
-                                    offset: map.offset,
-                                }),
                                 SortStrategy::Inode => SortKey::Inode(InodeKey {
                                     device: meta.device,
                                     inode: meta.inode,
