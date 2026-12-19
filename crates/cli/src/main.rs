@@ -87,7 +87,7 @@ async fn main() -> anyhow::Result<()> {
     }
 
     let cancel = CancellationToken::new();
-    signals::install_ctrl_c(cancel.clone());
+    signals::install_shutdown(cancel.clone());
 
     let (control_tx, control_rx) = mpsc::unbounded_channel();
     install_signal_handlers(cli.clone(), control_tx);

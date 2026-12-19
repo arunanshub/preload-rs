@@ -29,6 +29,7 @@ archives:
       - GUIDE.md
       - RELEASE.md
       - docs/config.example.toml
+      - dist/systemd/preload-rs.service
 
 checksum:
   name_template: checksums.txt

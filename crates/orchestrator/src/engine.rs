@@ -205,32 +205,46 @@ impl PreloadEngine {
     }
 
     /// Run ticks until the cancellation token is triggered. Handles autosave.
+    ///
+    /// Between ticks the loop waits for the next one, a control event or a
+    /// shutdown, whichever comes first, so that a signal is handled at once
+    /// rather than at the end of the cycle. A control event does not start a
+    /// tick early. During a tick, only a shutdown interrupts it.
     pub async fn run_until(
         &mut self,
         cancel: CancellationToken,
         mut control_rx: mpsc::UnboundedReceiver<ControlEvent>,
     ) -> Result<(), Error> {
+        let mut next_tick = self.services.clock.now();
         loop {
-            let tick_start = self.services.clock.now();
-            let mut did_tick = false;
+            let wait = next_tick.saturating_duration_since(self.services.clock.now());
+            let clock = &self.services.clock;
             // `biased` polls the branches in order: a shutdown or a control
             // event is handled before another tick starts, not by chance.
-            tokio::select! {
+            let tick_due = tokio::select! {
                 biased;
-                _ = cancel.cancelled() => {
-                    if self.config.persistence.save_on_shutdown {
-                        let _ = self.save().await;
-                    }
-                    info!("shutdown requested");
-                    break;
-                }
+                _ = cancel.cancelled() => break,
                 Some(event) = control_rx.recv() => {
                     self.handle_control(event).await?;
+                    false
                 }
-                result = self.tick() => {
-                    result?;
-                    did_tick = true;
+                _ = async {
+                    if !wait.is_zero() {
+                        clock.sleep(wait).await;
+                    }
+                } => true,
+            };
+
+            if tick_due {
+                let tick_start = self.services.clock.now();
+                tokio::select! {
+                    biased;
+                    _ = cancel.cancelled() => break,
+                    result = self.tick() => {
+                        result?;
+                    }
                 }
+                next_tick = tick_start + self.config.model.cycle;
             }
 
             // All timing goes through `Clock`, so tests can drive the loop
@@ -251,16 +265,12 @@ impl PreloadEngine {
                 self.save().await?;
                 self.last_save = now;
             }
-
-            if did_tick {
-                let elapsed = now.duration_since(tick_start);
-                if elapsed < self.config.model.cycle {
-                    let sleep_for = self.config.model.cycle - elapsed;
-                    self.services.clock.sleep(sleep_for).await;
-                }
-            }
         }
 
+        if self.config.persistence.save_on_shutdown {
+            let _ = self.save().await;
+        }
+        info!("shutdown requested");
         Ok(())
     }
 

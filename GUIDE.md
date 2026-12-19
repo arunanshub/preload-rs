@@ -29,6 +29,43 @@ so program startup feels faster. It is designed for Linux systems.
    cargo run -p preload-rs -- -v
    ```
 
+## Run as a system service
+
+Each release archive ships a systemd unit, `dist/systemd/preload-rs.service`.
+It runs preload as root, keeps the state in `/var/lib/preload-rs/state.db`,
+and reads the config from `/etc/preload-rs/`.
+
+```bash
+sudo install -m 755 preload-rs /usr/local/bin/preload-rs
+sudo install -m 644 dist/systemd/preload-rs.service /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now preload-rs.service
+journalctl -u preload-rs.service -f      # its logs
+```
+
+`systemctl reload preload-rs` reloads the config, and `systemctl stop`
+saves the state before preload exits.
+
+To change a setting, run `systemctl edit preload-rs.service` rather than
+editing the file, so an upgrade keeps your change. Two kinds of setting break
+preload, so leave them out:
+
+- **A memory limit** (`MemoryMax=`, `MemoryHigh=`). The kernel charges the
+  page cache preload fills to preload's service. A limit makes the kernel
+  evict what preload prefetched once the service reaches it: with a 512 MiB
+  limit, only 510 MiB of a 1 GiB prefetch stayed cached. The memory budget
+  in `[model.memory]` is the way to bound how much preload reads.
+- **A private view of the file system or of processes** (`ProtectSystem=`,
+  `ProtectHome=`, `PrivateTmp=`, `ProtectProc=`, `ProcSubset=`,
+  `PrivateDevices=`, `ProtectKernelTunables=` and the like). Each gives the
+  service a mount namespace of its own or hides processes, so preload stops
+  seeing the files and processes you use.
+
+The unit already drops every root capability except the three preload uses
+(`CAP_SYS_PTRACE`, `CAP_DAC_READ_SEARCH`, `CAP_FOWNER`), and runs preload at
+the lowest CPU and I/O priority. `docs/adr/0012-systemd-service.md` explains
+each setting.
+
 ## Command-line flags (succinct)
 
 - `-c, --config FILE` Load a single config file (and optional `--config-dir`).
@@ -61,7 +98,8 @@ override earlier ones):
 - **SIGUSR1**: Dump current config + state summary to logs, including the
   prefetch hit rate so far.
 - **SIGUSR2**: Save state immediately.
-- **Ctrl-C**: Shut down (and save if `save_on_shutdown = true`).
+- **SIGTERM** or **SIGINT** (Ctrl-C): Shut down (and save if
+  `save_on_shutdown = true`). systemd stops the service with SIGTERM.
 
 ## Configuration reference
 

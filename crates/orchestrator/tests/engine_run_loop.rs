@@ -26,6 +26,8 @@ struct ManualClock {
     start: Instant,
     elapsed: Arc<Mutex<Duration>>,
     sleeps: Arc<Mutex<Vec<Duration>>>,
+    /// Whether a sleep never ends, as a long one seen from inside it.
+    stalled: Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl ManualClock {
@@ -34,7 +36,12 @@ impl ManualClock {
             start: Instant::now(),
             elapsed: Arc::default(),
             sleeps: Arc::default(),
+            stalled: Arc::default(),
         }
+    }
+
+    fn stall_sleeps(&self) {
+        self.stalled.store(true, Ordering::SeqCst);
     }
 
     fn sleeps(&self) -> Vec<Duration> {
@@ -49,8 +56,11 @@ impl Clock for ManualClock {
     }
 
     async fn sleep(&self, duration: Duration) {
-        *self.elapsed.lock().unwrap() += duration;
         self.sleeps.lock().unwrap().push(duration);
+        if self.stalled.load(Ordering::SeqCst) {
+            std::future::pending::<()>().await;
+        }
+        *self.elapsed.lock().unwrap() += duration;
     }
 }
 
@@ -170,9 +180,10 @@ async fn run_loop_sleeps_out_each_cycle_and_saves_on_shutdown() {
 
     harness.run_until_scan(3, Vec::new()).await;
 
-    // Each 5 s scan leaves 15 s of the 20 s cycle to sleep.
+    // Each 5 s scan leaves 15 s of the 20 s cycle to sleep. The third scan
+    // asks for shutdown, and the loop stops without sleeping after it.
     let fifteen_seconds = Duration::from_secs(15);
-    assert_eq!(harness.clock.sleeps(), vec![fifteen_seconds; 3]);
+    assert_eq!(harness.clock.sleeps(), vec![fifteen_seconds; 2]);
     assert_eq!(harness.saves(), 1, "only the shutdown save");
 }
 
@@ -214,8 +225,55 @@ async fn run_loop_applies_control_events_before_the_next_scan() {
         )
         .await;
 
-    assert_eq!(harness.clock.sleeps(), vec![Duration::from_secs(25); 2]);
+    // The reloaded 30 s cycle leaves 25 s after the first scan; the second
+    // asks for shutdown.
+    assert_eq!(harness.clock.sleeps(), vec![Duration::from_secs(25)]);
     assert_eq!(harness.saves(), 1);
+}
+
+/// systemd waits for a stopped service, and SIGHUP and SIGUSR2 are asked for
+/// by a person. Between ticks, with a 20 s cycle by default, the loop must
+/// act on them at once, and a control event must not start a scan early.
+#[tokio::test]
+async fn run_loop_acts_on_signals_while_it_waits_for_the_next_tick() {
+    let mut harness = Harness::new(config(20, 0, false), Vec::new()).await;
+    // Every wait lasts until something else happens.
+    harness.clock.stall_sleeps();
+    let cancel = CancellationToken::new();
+    let (tx, rx) = mpsc::unbounded_channel();
+    let signals = {
+        let (clock, saves, cancel) = (harness.clock.clone(), harness.saves.clone(), cancel.clone());
+        tokio::spawn(async move {
+            while clock.sleeps().is_empty() {
+                tokio::task::yield_now().await;
+            }
+            tx.send(ControlEvent::SaveNow).unwrap();
+            while saves.load(Ordering::SeqCst) == 0 {
+                tokio::task::yield_now().await;
+            }
+            cancel.cancel();
+        })
+    };
+
+    tokio::time::timeout(
+        Duration::from_secs(10),
+        harness.engine.run_until(cancel, rx),
+    )
+    .await
+    .expect("a shutdown between ticks must not wait for the next tick")
+    .unwrap();
+    signals.await.unwrap();
+
+    assert_eq!(
+        harness.saves(),
+        1,
+        "a save asked for between ticks happens at once"
+    );
+    assert_eq!(
+        harness.clock.sleeps(),
+        vec![Duration::from_secs(15); 2],
+        "after the save the loop waits out the same cycle, it does not scan early"
+    );
 }
 
 /// Files of an uninstalled app are forgotten by the hourly maintenance, not

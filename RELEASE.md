@@ -14,8 +14,9 @@ uses the checked-in `.sqlx` metadata; a build database is not required.
 | `x86_64-unknown-linux-gnu.tar.gz` | Linux with glibc |
 | `x86_64-unknown-linux-musl.tar.gz` | Linux with a statically linked libc, including Alpine |
 
-Each archive includes the executable, license, usage guide, release guide, and
-example configuration. The workflow smoke-tests both binaries in their pinned
+Each archive includes the executable, license, usage guide, release guide,
+example configuration, and a systemd unit (`dist/systemd/preload-rs.service`;
+see "Run as a system service" in `GUIDE.md`). The workflow smoke-tests both binaries in their pinned
 cross images and rejects dynamically linked musl binaries.
 
 The build job has read-only repository access. A separate job downloads the

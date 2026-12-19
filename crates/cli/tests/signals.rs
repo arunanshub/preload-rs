@@ -67,6 +67,47 @@ mod unix {
         Ok(())
     }
 
+    // systemd stops a service, and the system shuts down, with SIGTERM. A
+    // daemon that dies on it loses everything learned since the last
+    // autosave, up to an hour by default.
+    #[test]
+    fn sigterm_stops_the_daemon_through_its_shutdown_path() -> io::Result<()> {
+        let dir = tempdir()?;
+        let config_path = dir.path().join("config.toml");
+        write_config(&config_path, 3600)?;
+        let exe = option_env!("CARGO_BIN_EXE_preload-rs").ok_or_else(|| {
+            io::Error::new(io::ErrorKind::NotFound, "preload-rs binary path not set")
+        })?;
+
+        let child = Command::new(exe)
+            .arg("--config")
+            .arg(&config_path)
+            .arg("--state")
+            .arg(dir.path().join("state.db"))
+            .arg("--no-prefetch")
+            .arg("-v")
+            .env("RUST_LOG", "info")
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()?;
+        sleep(Duration::from_millis(400));
+        kill(Pid::from_raw(child.id() as i32), Signal::SIGTERM).ok();
+        let output = wait_for_output(child)?;
+
+        let mut combined = String::from_utf8_lossy(&output.stdout).to_string();
+        combined.push_str(&String::from_utf8_lossy(&output.stderr));
+        assert!(
+            output.status.success(),
+            "SIGTERM must end the daemon cleanly, not kill it: {:?}",
+            output.status
+        );
+        assert!(
+            combined.contains("shutdown requested"),
+            "SIGTERM must stop the daemon through its shutdown path, which saves the state"
+        );
+        Ok(())
+    }
+
     fn write_config(path: &Path, autosave: u64) -> io::Result<()> {
         let contents = format!(
             "[model]\ncycle = 0\nminsize = 0\n\n[system]\n\
