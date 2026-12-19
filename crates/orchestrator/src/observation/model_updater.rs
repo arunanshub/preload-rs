@@ -173,21 +173,19 @@ impl ModelUpdater for DefaultModelUpdater {
 
         // Accounting time updates.
         let period = now.saturating_sub(stores.last_accounting_time);
-        if period > 0 {
-            let exe_ids: Vec<_> = stores.exes.iter().map(|(id, _)| id).collect();
-            for exe_id in exe_ids {
-                if let Some(exe_mut) = stores.exes.get_mut(exe_id)
-                    && exe_mut.running
-                {
-                    exe_mut.total_running_time = exe_mut.total_running_time.saturating_add(period);
-                }
+        let exe_ids: Vec<_> = stores.exes.iter().map(|(id, _)| id).collect();
+        for exe_id in exe_ids {
+            if let Some(exe_mut) = stores.exes.get_mut(exe_id)
+                && exe_mut.running
+            {
+                exe_mut.total_running_time = exe_mut.total_running_time.saturating_add(period);
             }
-            for (key, edge) in stores.markov.iter_mut() {
-                let a_running = stores.exes.get(key.a()).map(|e| e.running).unwrap_or(false);
-                let b_running = stores.exes.get(key.b()).map(|e| e.running).unwrap_or(false);
-                if a_running && b_running {
-                    edge.both_running_time = edge.both_running_time.saturating_add(period);
-                }
+        }
+        for (key, edge) in stores.markov.iter_mut() {
+            let a_running = stores.exes.get(key.a()).map(|e| e.running).unwrap_or(false);
+            let b_running = stores.exes.get(key.b()).map(|e| e.running).unwrap_or(false);
+            if a_running && b_running {
+                edge.both_running_time = edge.both_running_time.saturating_add(period);
             }
         }
         stores.last_accounting_time = now;

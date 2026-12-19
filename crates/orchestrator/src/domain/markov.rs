@@ -95,3 +95,67 @@ impl MarkovEdge {
         self.state = new_state;
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const NEITHER: usize = MarkovState::Neither as usize;
+    const A_ONLY: usize = MarkovState::AOnly as usize;
+    const BOTH: usize = MarkovState::Both as usize;
+
+    /// A 10 s half-life makes every weight in the update a power of one half,
+    /// so the expected statistics below can be worked out by hand.
+    const HALF_LIFE_10S: f32 = std::f32::consts::LN_2 / 10.0;
+
+    fn assert_close(actual: f32, expected: f32, what: &str) {
+        assert!(
+            (actual - expected).abs() < 1e-5,
+            "{what}: expected {expected}, got {actual}"
+        );
+    }
+
+    /// The predictor reads these statistics to decide what to prefetch. If a
+    /// transition is credited to the wrong pair of states, or with the wrong
+    /// weight, preload loads the wrong apps.
+    #[test]
+    fn transitions_blend_into_dwell_time_and_transition_probability() {
+        let mut edge = MarkovEdge::new(MarkovState::Neither, 0);
+
+        // A starts 10 s (one half-life) after the edge was created.
+        edge.update_state(MarkovState::AOnly, 10, HALF_LIFE_10S);
+        assert_close(
+            edge.time_to_leave[NEITHER],
+            5.0,
+            "Neither dwell, half of 10 s",
+        );
+        assert_close(
+            edge.transition_prob[NEITHER][A_ONLY],
+            0.5,
+            "P(Neither -> AOnly)",
+        );
+
+        // B starts 10 s later. AOnly was entered at 10 but last left at 0 (never),
+        // so its dwell weight spans two half-lives: (1 - 1/4) * 10 s.
+        edge.update_state(MarkovState::Both, 20, HALF_LIFE_10S);
+        assert_close(edge.time_to_leave[A_ONLY], 7.5, "AOnly dwell");
+        assert_close(edge.transition_prob[A_ONLY][BOTH], 0.5, "P(AOnly -> Both)");
+        assert_close(
+            edge.transition_prob[NEITHER][A_ONLY],
+            0.25,
+            "the earlier transition decays by one half-life",
+        );
+
+        for (i, row) in edge.transition_prob.iter().enumerate() {
+            for (j, &p) in row.iter().enumerate() {
+                if (i, j) != (NEITHER, A_ONLY) && (i, j) != (A_ONLY, BOTH) {
+                    assert_eq!(p, 0.0, "P({i} -> {j}) never happened");
+                }
+            }
+        }
+        assert_eq!(edge.state, MarkovState::Both);
+        assert_eq!(edge.last_change_time, 20);
+        assert_eq!(edge.state_last_left[A_ONLY], 20);
+        assert_eq!(edge.state_last_left[NEITHER], 10);
+    }
+}
