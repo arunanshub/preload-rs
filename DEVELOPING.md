@@ -12,6 +12,8 @@ layout, runtime design, contracts, and how to work on the codebase.
 - `crates/orchestrator` — core engine, model, prediction, planning, and
   persistence.
 - `docs/` — ADRs, example config, and the original 2006 thesis PDF.
+- `fuzz/`: cargo-fuzz targets, in a workspace of their own because they
+  build only with nightly. See [AGENTS.md](AGENTS.md#fuzzing).
 
 All crates are part of a Cargo workspace under `crates/`.
 
@@ -110,9 +112,9 @@ See `docs/config.example.toml` for a complete example.
 All tests should pass on Linux. The procfs test is required because Linux is the
 target platform.
 
-[AGENTS.md](AGENTS.md#testing) holds the rules for writing tests and for
-mutation testing with cargo-mutants. `mise install` installs cargo-nextest and
-cargo-mutants.
+[AGENTS.md](AGENTS.md#testing) holds the rules for writing tests, for
+fuzzing with cargo-fuzz and for mutation testing with cargo-mutants. `mise
+install` installs cargo-nextest, cargo-fuzz and cargo-mutants.
 
 ## Development setup
 

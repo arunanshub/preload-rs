@@ -9,10 +9,32 @@ traits and the commands to format, lint and test. Read it first.
 Tests are where a human or an agent sees how a unit works and how it fails.
 Write each one to be read.
 
+### Which kind of test
+
+Reach for these first. They try inputs no one thought to write down, and
+they keep the code honest about what it claims:
+
+1. **Fuzzing** for code that reads input preload does not control: a file,
+   a saved blob, another process's `/proc` entries. See
+   [Fuzzing](#fuzzing).
+2. **Property tests**, and **state-machine tests** for code with state (a
+   sequence of generated operations checked against a simple model of what
+   should happen). See [Property tests](#property-tests).
+3. **Mutation testing** judges the tests above and every other test. See
+   [Mutation testing](#mutation-testing).
+
+Write an example test for a case worth naming: a bug that happened, a
+boundary, or a failure that a fuzzer or proptest found.
+
+Use [loom](https://github.com/tokio-rs/loom) or deterministic simulation
+only for what the rest cannot reach, such as the order in which threads or
+tasks interleave.
+
 ### Setup
 
-- `mise install` installs cargo-nextest and cargo-mutants at the versions in
-  `mise.lock`.
+- `mise install` installs cargo-nextest, cargo-mutants and cargo-fuzz at the
+  versions in `mise.lock`. Fuzzing also needs a nightly toolchain
+  (`rustup toolchain install nightly`).
 - Run the tests you changed first (`cargo nextest run -p <crate> <test name>`),
   then the workspace:
 
@@ -80,6 +102,34 @@ Choose with judgement, not by habit.
   function under test to compute its own expectation proves nothing.
 - proptest saves each failing seed under `proptest-regressions/`. Commit that
   file, and add the case as a named example test so it stays readable.
+
+### Fuzzing
+
+cargo-fuzz runs a target over and over with inputs that libFuzzer mutates,
+keeping each input that reaches new code. The targets live in `fuzz/`, a
+workspace of its own, and build only with nightly:
+
+```bash
+cargo +nightly fuzz run trace_reader fuzz/corpus/trace_reader fuzz/seeds/trace_reader \
+  -- -max_total_time=120 -timeout=10 -rss_limit_mb=2048
+```
+
+- Add a target for each piece of code that reads bytes from outside: a trace
+  file, a blob from the state database. `trace_reader` and `touched_blocks`
+  show the shape.
+- A target asserts a property, as a property test does: what reads back
+  writes back unchanged, or a decoded value stays inside its bounds. "It does
+  not panic" is the least a target checks, not the most.
+- A target must not hang or allocate more than its input justifies. The
+  `-timeout` and `-rss_limit_mb` flags turn either into a failure.
+- Put small valid inputs under `fuzz/seeds/<target>/` and commit them: they
+  lead the fuzzer into the deep parts of a format. `fuzz/corpus/` is what the
+  fuzzer finds; CI keeps it in its cache, and git ignores it.
+- When a target fails, cargo-fuzz writes the input under `fuzz/artifacts/`.
+  Fix the code, then add the input as a named example test next to the code's
+  other tests, with a comment that says a fuzzer found it.
+- CI fuzzes each target for a minute on every pull request and for a quarter
+  of an hour every night (`.github/workflows/fuzz.yml`).
 
 ### Mutation testing
 

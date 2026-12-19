@@ -1,0 +1,79 @@
+name: Fuzz
+
+# Fuzzes the code that reads input preload does not control. See "Fuzzing" in
+# AGENTS.md for the targets and what to do with a crash.
+on:
+  pull_request:
+  workflow_dispatch:
+  schedule:
+    - cron: "17 2 * * *"
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  SQLX_OFFLINE: true
+  # A minute per target on a pull request, a quarter of an hour every night.
+  FUZZ_SECONDS: ${{ github.event_name == 'schedule' && 900 || 60 }}
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  fuzz:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [trace_reader, touched_blocks]
+
+    steps:
+      - uses: actions/checkout@v7
+
+      # libFuzzer's instrumentation needs unstable compiler flags.
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@nightly
+
+      - name: Setup Rust cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: fuzz
+
+      # Keep the version in step with mise.lock.
+      - name: Install cargo-fuzz
+        run: cargo install cargo-fuzz@0.13.2 --locked
+
+      # Each run starts from the inputs earlier runs found interesting.
+      - name: Restore the corpus
+        uses: actions/cache/restore@v6
+        with:
+          path: fuzz/corpus/${{ matrix.target }}
+          key: fuzz-corpus-${{ matrix.target }}-${{ github.run_id }}
+          restore-keys: fuzz-corpus-${{ matrix.target }}-
+
+      # A panic, a run over 10 s or over 2 GiB of memory is a failure.
+      - name: Fuzz ${{ matrix.target }}
+        run: |
+          mkdir -p "fuzz/corpus/$TARGET" "fuzz/seeds/$TARGET"
+          cargo fuzz run "$TARGET" "fuzz/corpus/$TARGET" "fuzz/seeds/$TARGET" -- \
+            -max_total_time="$FUZZ_SECONDS" -timeout=10 -rss_limit_mb=2048
+        env:
+          TARGET: ${{ matrix.target }}
+
+      - name: Save the corpus
+        if: always()
+        uses: actions/cache/save@v6
+        with:
+          path: fuzz/corpus/${{ matrix.target }}
+          key: fuzz-corpus-${{ matrix.target }}-${{ github.run_id }}
+
+      - name: Upload the failing input
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: fuzz-artifacts-${{ matrix.target }}
+          path: fuzz/artifacts
+          if-no-files-found: ignore

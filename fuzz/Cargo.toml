@@ -1,0 +1,33 @@
+# Fuzz targets for the code that reads input preload does not control.
+# See "Fuzzing" in AGENTS.md. Run with `cargo +nightly fuzz run <target>`.
+[package]
+name = "preload-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2024"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+orchestrator = { path = "../crates/orchestrator" }
+
+# A workspace of its own: the targets build only with nightly and
+# libFuzzer, and must stay out of the main workspace's builds and tests.
+[workspace]
+members = ["."]
+
+[[bin]]
+name = "trace_reader"
+path = "fuzz_targets/trace_reader.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "touched_blocks"
+path = "fuzz_targets/touched_blocks.rs"
+test = false
+doc = false
+bench = false
