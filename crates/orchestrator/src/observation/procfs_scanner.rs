@@ -36,6 +36,7 @@ impl ProcfsScanner {
             total: mem.mem_total / 1024,
             free: mem.mem_free / 1024,
             cached: mem.cached / 1024,
+            available: mem.mem_available.unwrap_or(mem.mem_free) / 1024,
             pagein,
             pageout,
         })

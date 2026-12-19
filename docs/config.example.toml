@@ -18,8 +18,11 @@ decay = 0.01
 [model.memory]
 # Memory budget policy (percentages, clamped to -100..=100).
 memtotal = -10
-memfree = 50
+memfree = 0
 memcached = 0
+# Percent of MemAvailable: memory the kernel can hand out without swapping,
+# including reclaimable page cache.
+memavailable = 50
 
 [system]
 # Enable scanning and prediction.

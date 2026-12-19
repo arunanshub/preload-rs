@@ -109,6 +109,7 @@ async fn engine_tick_flows_through_pipeline() {
                 total: 0,
                 free: 64,
                 cached: 0,
+                available: 0,
                 pagein: 0,
                 pageout: 0,
             },
@@ -126,6 +127,7 @@ async fn engine_tick_flows_through_pipeline() {
         memtotal: 0,
         memfree: 100,
         memcached: 0,
+        memavailable: 0,
     };
     config.system.exeprefix = vec!["!/".into(), "/test/".into()];
     config.system.mapprefix = vec!["!/".into(), "/test/".into()];
