@@ -71,9 +71,14 @@ All values are in seconds unless noted.
 - `use_correlation`: Whether to use correlation between apps in prediction.
 - `minsize`: Minimum total mapped bytes to admit an executable.
 - `active_window`: Time window for the active-set (limits Markov edges to recent
-  executables).
+  executables). Edges of an executable not seen for this long are dropped with
+  everything they learned, so keep it well above the gap between uses of an
+  app you want predicted. Default: one week.
 - `half_life`: Optional decay half-life. If set, it overrides `decay`.
-- `decay`: Decay factor for exponential smoothing (ignored if `half_life` is set).
+- `decay`: Decay factor per second for exponential smoothing (ignored if
+  `half_life` is set). Default: ln(2) / one week (about 1.146e-6), i.e. a
+  one-week half-life as in the preload thesis. Large values make the model
+  forget quickly: 0.01 is a 69-second half-life.
 
 ### `[model.memory]`
 

@@ -8,12 +8,15 @@ cycle = 20
 use_correlation = true
 # Minimum total mapped bytes to track an executable.
 minsize = 2000000
-# Active-set window for lazy Markov edges.
-active_window = 21600
-# Optional half-life for exponential decay (seconds). Overrides decay when set.
-# half_life = 3600
-# Exponential decay factor.
-decay = 0.01
+# Active-set window for lazy Markov edges. Edges of exes not seen for this
+# long are dropped along with what they learned. Default: one week.
+active_window = 604800
+# Half-life for exponentially-fading means (seconds). Overrides decay when set.
+# Default: one week, as in the preload thesis.
+half_life = 604800
+# Exponential decay factor (1/second); used only when half_life is unset.
+# Default: ln(2) / one week, about 1.146e-6.
+# decay = 0.000001146
 
 [model.memory]
 # Memory budget policy (percentages, clamped to -100..=100).
