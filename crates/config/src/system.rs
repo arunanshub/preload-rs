@@ -51,6 +51,12 @@ pub struct System {
     /// again every this many cycles. 0 stops sampling; parts learned earlier
     /// stay in use.
     pub touched_scan_cycles: u64,
+
+    /// File names of interpreters, such as `python3`. A process of one is
+    /// tracked by the script it runs, so that each app it runs is learned on
+    /// its own. A name also matches the name followed by a version, as
+    /// `python` matches `python3.12`.
+    pub interpreters: Vec<String>,
 }
 
 impl Default for System {
@@ -59,14 +65,17 @@ impl Default for System {
             doscan: true,
             dopredict: true,
             autosave: Duration::from_secs(3600),
-            // Third-party apps commonly live in /opt (Chrome, VS Code, ...)
-            // and snaps are mounted read-only at /snap/<name>/<revision>.
+            // Third-party apps commonly live in /opt (Chrome, VS Code, ...),
+            // snaps are mounted read-only at /snap/<name>/<revision>, and
+            // system-wide Flatpak apps and runtimes are installed in
+            // /var/lib/flatpak.
             mapprefix: vec![
                 "/usr/".into(),
                 "/lib/".into(),
                 "/var/cache/".into(),
                 "/opt/".into(),
                 "/snap/".into(),
+                "/var/lib/flatpak/".into(),
                 "!/".into(),
             ],
             exeprefix: vec![
@@ -75,6 +84,7 @@ impl Default for System {
                 "/usr/".into(),
                 "/opt/".into(),
                 "/snap/".into(),
+                "/var/lib/flatpak/".into(),
                 "!/".into(),
             ],
             sortstrategy: SortStrategy::Block,
@@ -84,6 +94,18 @@ impl Default for System {
             policy_cache_capacity: 1024,
             measure_hit_rate: true,
             touched_scan_cycles: 15,
+            interpreters: [
+                "python",
+                "perl",
+                "ruby",
+                "node",
+                "nodejs",
+                "java",
+                "gjs-console",
+                "electron",
+            ]
+            .map(String::from)
+            .to_vec(),
         }
     }
 }

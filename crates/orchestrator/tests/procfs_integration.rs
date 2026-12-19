@@ -355,3 +355,66 @@ fn a_scan_samples_only_as_many_processes_as_its_budget_allows() {
         "every process should get its turn, the child included"
     );
 }
+
+// Every Python app runs from the same executable. Named by it, they would
+// all be one app, and since some Python process nearly always runs, that
+// app would never be predicted. A process started with a script is named
+// by the script; one started without, as with `python3 -c`, keeps the
+// interpreter's name.
+#[cfg(target_os = "linux")]
+#[test]
+fn an_interpreter_process_is_named_by_its_script() {
+    use orchestrator::observation::{ObservationEvent, Scanner};
+    use std::io::BufRead;
+    use std::process::{Command, Stdio};
+
+    let dir = tempfile::tempdir().unwrap();
+    let script = dir.path().join("app.py");
+    let code = "import sys\nprint('ready', flush=True)\nsys.stdin.read()\n";
+    std::fs::write(&script, code).unwrap();
+    let start = |args: &[&str]| {
+        let mut child = Command::new("python3")
+            .args(args)
+            .current_dir(dir.path())
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .expect("python3 should run");
+        let mut line = String::new();
+        std::io::BufReader::new(child.stdout.as_mut().unwrap())
+            .read_line(&mut line)
+            .unwrap();
+        assert_eq!(line.trim(), "ready", "the child should start");
+        child
+    };
+    // A relative script and an option before it, as people type them.
+    let mut with_script = start(&["-u", "./app.py"]);
+    let mut without = start(&["-c", code]);
+
+    let mut scanner = ProcfsScanner::new().interpreters(vec!["python".into()]);
+    let observation = scanner.scan(0, 1).unwrap();
+    let name_of = |pid: u32| {
+        observation.iter().find_map(|event| match event {
+            ObservationEvent::ExeSeen { path, pid: seen } if *seen == pid => Some(path.clone()),
+            _ => None,
+        })
+    };
+    let script_name = name_of(with_script.id());
+    let interpreter_name = name_of(without.id());
+    let interpreter = std::fs::read_link(format!("/proc/{}/exe", without.id())).unwrap();
+    for child in [&mut with_script, &mut without] {
+        child.kill().unwrap();
+        child.wait().unwrap();
+    }
+
+    assert_eq!(
+        script_name,
+        Some(std::fs::canonicalize(dir.path()).unwrap().join("app.py")),
+        "a process started with a script should be named by it"
+    );
+    assert_eq!(
+        interpreter_name,
+        Some(interpreter),
+        "a process started without a script should keep the interpreter's name"
+    );
+}

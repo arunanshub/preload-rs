@@ -36,9 +36,9 @@ dopredict = true
 # Autosave interval in seconds.
 autosave = 3600
 # Executable path prefixes to include/exclude. "!" means deny.
-exeprefix = ["!/usr/sbin/", "!/usr/local/sbin/", "/usr/", "/opt/", "/snap/", "!/"]
+exeprefix = ["!/usr/sbin/", "!/usr/local/sbin/", "/usr/", "/opt/", "/snap/", "/var/lib/flatpak/", "!/"]
 # Mapped file prefixes to include/exclude. "!" means deny.
-mapprefix = ["/usr/", "/lib/", "/var/cache/", "/opt/", "/snap/", "!/"]
+mapprefix = ["/usr/", "/lib/", "/var/cache/", "/opt/", "/snap/", "/var/lib/flatpak/", "!/"]
 # Prefetch sort strategy: none | path | block | inode.
 sortstrategy = "block"
 # Prefetch worker concurrency. Omit for auto (CPU cores). 0 disables prefetch.
@@ -55,6 +55,9 @@ measure_hit_rate = true
 # Check which parts of their files running apps touched every this many cycles,
 # and prefetch only those. 0 stops checking.
 touched_scan_cycles = 15
+# Interpreters whose processes are tracked by the script they run. A name also
+# matches the name followed by a version: "python" matches "python3.12".
+interpreters = ["python", "perl", "ruby", "node", "nodejs", "java", "gjs-console", "electron"]
 
 [persistence]
 # Optional path to the state database.

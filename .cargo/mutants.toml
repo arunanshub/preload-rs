@@ -53,6 +53,10 @@ exclude_re = [
     # Whether a map of exactly the per-scan budget is sampled: 4 GiB with
     # 4 KiB pages, and a test can't map exactly that much cheaply.
     "replace > with >= in TouchSampling::sample",
+    # Treating every process as in preload's own namespace only changes
+    # processes in another one, which a test can create only as root. ADR
+    # 0010 records the check run by hand in a real namespace.
+    "replace ProcfsScanner::other_namespace -> Option<PathBuf> with None",
     # Resizing a bitmap to the length it already has changes nothing.
     "replace > with >= in TouchedBlocks::union_with",
     # Whether an exe last seen exactly one active window ago is still active.

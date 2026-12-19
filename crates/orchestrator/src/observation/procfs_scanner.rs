@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 
+use super::identity::{Mount, is_interpreter, script_argument, translated_paths};
 use super::pagemap::touched_blocks;
 use crate::domain::{HourOfWeek, MapKey, MapSegment, MemStat};
 use crate::error::Error;
@@ -9,6 +10,7 @@ use procfs::process::{MMapPath, MemoryMap, Process};
 use procfs::{Current, Meminfo, vmstat};
 use std::collections::HashMap;
 use std::io::ErrorKind;
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use tracing::{trace, warn};
 
@@ -16,11 +18,19 @@ use tracing::{trace, warn};
 ///
 /// With [`sample_touched`](Self::sample_touched) it also reads which blocks
 /// of those files each process has touched.
+///
+/// A process in another mount namespace than preload's, as Flatpak and snap
+/// apps run, is reported with the paths at which preload sees its files. A
+/// file preload cannot see is left out.
 #[derive(Debug)]
 pub struct ProcfsScanner {
     touched: Option<TouchSampling>,
     /// Most pagemap entries read in one scan.
     pages_per_scan: u64,
+    /// File names of interpreters, whose processes are named by their script.
+    interpreters: Vec<String>,
+    /// preload's own mount namespace, as `/proc/self/ns/mnt` names it.
+    own_namespace: Option<PathBuf>,
 }
 
 impl Default for ProcfsScanner {
@@ -28,7 +38,74 @@ impl Default for ProcfsScanner {
         Self {
             touched: None,
             pages_per_scan: PAGES_PER_SCAN,
+            interpreters: Vec::new(),
+            own_namespace: std::fs::read_link("/proc/self/ns/mnt").ok(),
         }
+    }
+}
+
+/// What the scanner learns about mount namespaces during one scan.
+#[derive(Debug, Default)]
+struct MountViews {
+    /// preload's own mounts, read when a process in another namespace is
+    /// first seen.
+    own: Option<Vec<Mount>>,
+    /// Each other namespace's mounts, or `None` if they could not be read.
+    namespaces: HashMap<PathBuf, Option<NamespaceView>>,
+}
+
+#[derive(Debug)]
+struct NamespaceView {
+    mounts: Vec<Mount>,
+    /// Paths already looked up, and where preload sees each file.
+    host_paths: HashMap<PathBuf, Option<PathBuf>>,
+}
+
+impl MountViews {
+    /// The path at which preload sees the file that `process`, in mount
+    /// namespace `namespace`, calls `path`: a translated path that leads to
+    /// the same file as the process's own path does.
+    fn host_path(&mut self, namespace: &Path, process: &Process, path: &Path) -> Option<PathBuf> {
+        let own = self.own.get_or_insert_with(|| {
+            Process::myself()
+                .and_then(|me| me.mountinfo())
+                .map(|mounts| mounts.into_iter().map(Mount::from).collect())
+                .unwrap_or_default()
+        });
+        let view = self
+            .namespaces
+            .entry(namespace.to_path_buf())
+            .or_insert_with(|| {
+                let mounts = process.mountinfo().ok()?;
+                Some(NamespaceView {
+                    mounts: mounts.into_iter().map(Mount::from).collect(),
+                    host_paths: HashMap::new(),
+                })
+            })
+            .as_mut()?;
+        if let Some(found) = view.host_paths.get(path) {
+            return found.clone();
+        }
+        let as_process_sees_it = seen_by(process, path);
+        let found = translated_paths(path, &view.mounts, own)
+            .find(|candidate| same_file(&as_process_sees_it, candidate));
+        view.host_paths.insert(path.to_path_buf(), found.clone());
+        found
+    }
+}
+
+/// `path` as `process` sees it, through its `/proc/<pid>/root`.
+fn seen_by(process: &Process, path: &Path) -> PathBuf {
+    let root = PathBuf::from(format!("/proc/{}/root", process.pid));
+    root.join(path.strip_prefix("/").unwrap_or(path))
+}
+
+/// Whether two paths lead to the same file. Both are compared by `stat`, as
+/// the device number in `/proc/<pid>/maps` can differ from it on btrfs.
+fn same_file(a: &Path, b: &Path) -> bool {
+    match (std::fs::metadata(a), std::fs::metadata(b)) {
+        (Ok(a), Ok(b)) => a.dev() == b.dev() && a.ino() == b.ino(),
+        _ => false,
     }
 }
 
@@ -73,6 +150,41 @@ impl ProcfsScanner {
     pub fn pages_per_scan(mut self, pages: u64) -> Self {
         self.pages_per_scan = pages;
         self
+    }
+
+    /// Name a process whose executable is one of `interpreters` (file names
+    /// such as `python3`) by the script it runs, so that each app it runs is
+    /// told apart. See [`super::identity::is_interpreter`].
+    pub fn interpreters(mut self, interpreters: Vec<String>) -> Self {
+        self.interpreters = interpreters;
+        self
+    }
+
+    /// The mount namespace of `process` if it differs from preload's.
+    fn other_namespace(&self, process: &Process) -> Option<PathBuf> {
+        let own = self.own_namespace.as_ref()?;
+        let namespace = std::fs::read_link(format!("/proc/{}/ns/mnt", process.pid)).ok()?;
+        (namespace != *own).then_some(namespace)
+    }
+
+    /// The script an interpreter process runs, as preload sees it, if its
+    /// first argument names a file.
+    fn script_of(
+        process: &Process,
+        namespace: Option<&Path>,
+        views: &mut MountViews,
+    ) -> Option<PathBuf> {
+        let cmdline = process.cmdline().ok()?;
+        let script = script_argument(cmdline.get(1..)?, &process.cwd().ok()?)?;
+        let script = match namespace {
+            None => script,
+            Some(namespace) => views.host_path(namespace, process, &script)?,
+        };
+        // A directory or a module name, as in `python3 -m http.server`, is
+        // not the app.
+        std::fs::metadata(&script)
+            .is_ok_and(|meta| meta.is_file())
+            .then_some(script)
     }
 
     fn sanitize_path(path: &Path) -> Option<PathBuf> {
@@ -178,6 +290,7 @@ impl Scanner for ProcfsScanner {
         let mut seen = HashMap::new();
         let pages_per_scan = self.pages_per_scan;
         let mut page_budget = pages_per_scan;
+        let mut views = MountViews::default();
 
         for process in procfs::process::all_processes()? {
             let process = match process {
@@ -198,6 +311,22 @@ impl Scanner for ProcfsScanner {
             let Some(exe_path) = Self::sanitize_path(&exe_path) else {
                 continue;
             };
+            let namespace = self.other_namespace(&process);
+            let exe_path = match &namespace {
+                None => exe_path,
+                Some(namespace) => match views.host_path(namespace, &process, &exe_path) {
+                    Some(path) => path,
+                    None => {
+                        trace!(pid, ?exe_path, "exe not visible to preload");
+                        continue;
+                    }
+                },
+            };
+            let exe_path = if is_interpreter(&exe_path, &self.interpreters) {
+                Self::script_of(&process, namespace.as_deref(), &mut views).unwrap_or(exe_path)
+            } else {
+                exe_path
+            };
 
             events.push(ObservationEvent::ExeSeen {
                 path: exe_path.clone(),
@@ -213,6 +342,13 @@ impl Scanner for ProcfsScanner {
                         };
                         let Some(path) = Self::sanitize_path(path) else {
                             continue;
+                        };
+                        let path = match &namespace {
+                            None => path,
+                            Some(namespace) => match views.host_path(namespace, &process, &path) {
+                                Some(path) => path,
+                                None => continue,
+                            },
                         };
                         let (start, end) = map.address;
                         let length = end.saturating_sub(start);
@@ -287,6 +423,80 @@ impl Scanner for ProcfsScanner {
 mod tests {
     use super::*;
     use procfs::FromRead;
+
+    // Translated paths are trusted only when they lead to the file the
+    // process maps. A check that passed for a different file would let
+    // preload prefetch, and learn, a file the app never uses.
+    #[test]
+    fn only_paths_to_the_same_file_count_as_the_same_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("lib.so");
+        std::fs::write(&file, b"library").unwrap();
+        let link = dir.path().join("link.so");
+        std::fs::hard_link(&file, &link).unwrap();
+        let copy = dir.path().join("copy.so");
+        std::fs::copy(&file, &copy).unwrap();
+
+        assert!(same_file(&file, &link), "a hard link is the same file");
+        assert!(
+            !same_file(&file, &copy),
+            "a copy on the same filesystem is another file"
+        );
+        assert!(
+            !same_file(&file, &dir.path().join("missing")),
+            "a missing file is no file"
+        );
+        assert!(!same_file(
+            &dir.path().join("missing"),
+            &dir.path().join("missing")
+        ));
+    }
+
+    // preload's own process sees what preload sees, so it is the one
+    // process every test can look through. The lookup must lead to the same
+    // file through its /proc/<pid>/root, and find nothing for a path the
+    // process cannot see.
+    #[test]
+    fn a_path_is_looked_up_through_the_process_and_verified() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("app.py");
+        std::fs::write(&file, b"print()").unwrap();
+        let me = Process::myself().unwrap();
+        let mut views = MountViews::default();
+        let namespace = Path::new("mnt:[test]");
+
+        let found = views.host_path(namespace, &me, &file);
+        let found = found.expect("a file the process sees has a path preload sees");
+        assert!(
+            same_file(&found, &file),
+            "{} is not {}",
+            found.display(),
+            file.display()
+        );
+
+        std::fs::remove_file(&file).unwrap();
+        assert_eq!(
+            views.host_path(namespace, &me, &file),
+            Some(found),
+            "a path is looked up once per scan"
+        );
+        assert_eq!(
+            views.host_path(namespace, &me, &dir.path().join("gone")),
+            None
+        );
+    }
+
+    // Each process in preload's own namespace is scanned as before, without
+    // a mount table read.
+    #[test]
+    fn preload_itself_is_in_its_own_namespace() {
+        let scanner = ProcfsScanner::new();
+        assert!(
+            scanner.own_namespace.is_some(),
+            "/proc/self/ns/mnt is readable"
+        );
+        assert_eq!(scanner.other_namespace(&Process::myself().unwrap()), None);
+    }
 
     /// `/proc/meminfo` captured from a 16 GiB machine.
     const MEMINFO: &str = include_str!("../../tests/fixtures/meminfo");

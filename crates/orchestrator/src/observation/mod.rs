@@ -2,6 +2,7 @@
 
 mod admission;
 mod event;
+mod identity;
 mod model_updater;
 mod pagemap;
 mod procfs_scanner;
@@ -11,6 +12,7 @@ pub use admission::{
     RejectReason,
 };
 pub use event::{Observation, ObservationEvent, ScanWarning};
+pub use identity::{Mount, is_interpreter, script_argument, translated_paths};
 pub use model_updater::{DefaultModelUpdater, ModelDelta, ModelUpdater};
 pub use procfs_scanner::{PAGES_PER_SCAN, ProcfsScanner};
 
