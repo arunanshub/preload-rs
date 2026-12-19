@@ -179,7 +179,8 @@ fn planner_sort_survives_nan_scores() {
     };
 
     let plan = planner.plan(&prediction, &stores, &mem);
-    assert_eq!(plan.maps.len(), 64);
+    // NaN-scored maps (every third one) are dropped rather than planned.
+    assert_eq!(plan.maps.len(), 64 - 64usize.div_ceil(3));
 }
 
 #[test]
@@ -257,4 +258,33 @@ fn default_budget_counts_reclaimable_page_cache() {
     let expected_kib = (16 * GIB_IN_KIB) as i64 * -10 / 100 + (15 * GIB_IN_KIB) as i64 * 50 / 100;
     assert_eq!(plan.budget_bytes, expected_kib as u64 * 1024);
     assert_eq!(plan.maps, vec![map_id]);
+}
+
+#[test]
+fn planner_skips_maps_with_no_predicted_need() {
+    let mut config = Config::default();
+    config.system.sortstrategy = SortStrategy::None;
+    let planner = GreedyPrefetchPlanner::new(&config);
+    let mut stores = Stores::default();
+    let mut prediction = Prediction::default();
+
+    let needed = stores.ensure_map(MapSegment::new("/usr/lib/needed.so", 0, 4096, 0));
+    let unneeded = stores.ensure_map(MapSegment::new("/usr/lib/unneeded.so", 0, 4096, 0));
+    let invalid = stores.ensure_map(MapSegment::new("/usr/lib/invalid.so", 0, 4096, 0));
+    prediction.map_scores.insert(needed, 0.2);
+    prediction.map_scores.insert(unneeded, 0.0);
+    prediction.map_scores.insert(invalid, f32::NAN);
+
+    let mem = MemStat {
+        total: 1 << 20,
+        free: 1 << 20,
+        cached: 0,
+        available: 1 << 20,
+        pagein: 0,
+        pageout: 0,
+    };
+    let plan = planner.plan(&prediction, &stores, &mem);
+
+    assert_eq!(plan.maps, vec![needed]);
+    assert_eq!(plan.total_bytes, 4096);
 }

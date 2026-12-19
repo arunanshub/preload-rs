@@ -83,6 +83,10 @@ impl PrefetchPlanner for GreedyPrefetchPlanner {
         let mut items: Vec<(MapId, f32)> = prediction
             .map_scores
             .iter()
+            // A map nobody is predicted to need is pure I/O and cache
+            // pollution. `> 0.0` also drops NaN, which `total_cmp` would
+            // otherwise sort ahead of every real score.
+            .filter(|(_, score)| **score > 0.0)
             .map(|(id, score)| (*id, *score))
             .collect();
         items.sort_by(|a, b| b.1.total_cmp(&a.1));
