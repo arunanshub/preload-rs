@@ -1,0 +1,64 @@
+name: Mutants
+
+# Mutation testing of the Rust code each pull request changes. See "Mutation
+# testing" in AGENTS.md for what a missed mutant means and how to resolve it.
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: 0
+  CARGO_TERM_COLOR: always
+  # Every mutant runs the whole suite. The build job runs the property tests
+  # with 10000 cases; the default 256 keeps each mutant's run to seconds.
+  PROPTEST_CASES: 256
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  in-diff:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Diff against the base branch
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: git diff "origin/$BASE_REF..HEAD" | tee changes.diff
+
+      - name: Install mold linker
+        uses: rui314/setup-mold@v1
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Setup Rust cache
+        uses: Swatinem/rust-cache@v2
+
+      # Keep the cargo-mutants version in step with mise.lock.
+      - name: Install cargo-mutants and nextest
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-mutants@27.1.0,nextest
+
+      # Fails on a missed mutant (exit 2) or a timeout (exit 3). A diff with no
+      # Rust changes, or none that yield mutants, passes.
+      - name: Test mutants in the diff
+        run: cargo mutants --no-shuffle -j 2 --in-diff changes.diff
+
+      - name: Upload mutants.out
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: mutants.out
+          path: mutants.out
+          if-no-files-found: ignore

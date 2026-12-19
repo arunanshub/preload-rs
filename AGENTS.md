@@ -41,7 +41,10 @@ Write each one to be read.
 - A smoke test (it runs, it returns no error) is not a test unless a real
   failure showed that the path can break. Run a one-off check instead of
   committing it.
-- Do not add a test only to raise coverage.
+- Do not add a test only to raise coverage. Codecov (`codecov.yml`) fails a
+  pull request when less than 80% of its changed lines run under the tests,
+  or when project coverage falls by more than 1%. A line that no meaningful
+  test reaches is better left uncovered and explained in the pull request.
 - One test per behaviour. Before you add a test, check that no existing test
   covers the behaviour. Extend the existing test before you create a new one.
 - A new test must fail when you remove the code it guards. Check that once
@@ -98,11 +101,14 @@ cargo mutants --in-diff /tmp/changes.diff
 - Each mutant is `caught` (a test failed), `missed` (every test passed),
   `timeout` or `unviable` (it does not compile). `mutants.out/missed.txt`
   lists the missed ones, and `mutants.out/diff/` holds each mutation.
+- CI runs the same check on every pull request (`.github/workflows/mutants.yml`)
+  and fails on a missed mutant or a timeout. Its `mutants.out` is uploaded as
+  an artifact.
 
 A change has high-quality tests when:
 
-1. A test catches each missed mutant on a changed line, or the pull request
-   names the mutant and says why no test can catch it:
+1. A test catches each missed mutant on a changed line, or `exclude_re` skips
+   it with a comment that says why no test can catch it:
    - it is equivalent: the mutated code behaves the same, such as `>` and
      `>=` on a bound that a margin already covers, or
    - it needs a real kernel and not a unit test, such as how much a
