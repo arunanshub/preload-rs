@@ -56,7 +56,9 @@ async fn main() -> anyhow::Result<()> {
 
     let reload_bundle = build_reload_bundle(config.clone(), cli.no_prefetch);
 
-    let scanner = ProcfsScanner::new().sample_touched(config.system.touched_scan_cycles);
+    let scanner = ProcfsScanner::new()
+        .sample_touched(config.system.touched_scan_cycles)
+        .interpreters(config.system.interpreters.clone());
     let services = Services {
         scanner: match &cli.record {
             Some(path) => {

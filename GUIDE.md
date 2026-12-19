@@ -110,6 +110,12 @@ because the page cache fills almost all free memory.
 - `exeprefix`: Allowed/denied executable prefixes. Use `!/path` to deny; the
   longest matching prefix wins.
 - `mapprefix`: Allowed/denied map prefixes (same matching rules as `exeprefix`).
+  Both apply to the paths at which preload sees files. A Flatpak or snap app
+  sees its own `/usr` and `/app`; preload tracks the same files at their
+  install paths, such as `/var/lib/flatpak/runtime/...` or
+  `/snap/core22/1564/usr/...`, and leaves out files it cannot see. The
+  defaults admit system-wide Flatpak installs (`/var/lib/flatpak/`). For
+  per-user installs, add `/home/<user>/.local/share/flatpak/` to both lists.
 - `sortstrategy`: `none | path | block | inode`.
 - `prefetch_concurrency`: Number of parallel prefetch workers. Omit the field
   for auto (CPU cores). `0` disables prefetch entirely.
@@ -123,6 +129,13 @@ because the page cache fills almost all free memory.
   ranks maps by the newest prediction. `0` reads the whole plan at once.
 - `policy_cache_ttl`: Cache admission rejections for this many seconds. `0`
   disables caching.
+- `interpreters`: File names of interpreters (default `python`, `perl`,
+  `ruby`, `node`, `nodejs`, `java`, `gjs-console`, `electron`). A process of
+  one is tracked by its script, the first argument that is not an option, so
+  `python3 /usr/bin/meld` is learned as `/usr/bin/meld`. A process whose
+  first argument is not a file, as in `python3 -m http.server`, keeps the
+  interpreter's name. A name also matches the name followed by a version:
+  `python` matches `python3.12`.
 - `policy_cache_capacity`: Max number of cached rejection entries. `0` disables
   caching.
 - `measure_hit_rate`: Measure how much of each app's mapped files is in memory
