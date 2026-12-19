@@ -41,6 +41,9 @@ mapprefix = ["/usr/", "/lib/", "/var/cache/", "/opt/", "/snap/", "!/"]
 sortstrategy = "block"
 # Prefetch worker concurrency. Omit for auto (CPU cores). 0 disables prefetch.
 # prefetch_concurrency = 8
+# MiB per second prefetching may read from disk; cached data doesn't count.
+# Each plan stops after one cycle. 0 reads the whole plan at once.
+prefetch_rate = 20
 # Cache admission rejections (TTL in seconds). 0 disables caching.
 policy_cache_ttl = 300
 # Max number of cached rejection entries. 0 disables caching.

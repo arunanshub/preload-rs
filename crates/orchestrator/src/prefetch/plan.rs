@@ -12,7 +12,11 @@ pub struct PrefetchPlan {
 
 #[derive(Debug, Default, Clone)]
 pub struct PrefetchReport {
+    /// Maps advised in full.
     pub num_maps: usize,
     pub total_bytes: u64,
     pub failures: Vec<MapKey>,
+    /// Maps left, in full or in part, for the next plan because a paced
+    /// prefetch ran out of time.
+    pub deferred: usize,
 }

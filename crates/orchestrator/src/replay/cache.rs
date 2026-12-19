@@ -36,6 +36,7 @@ impl Prefetcher for SimulatedCache {
             num_maps: keys.len(),
             total_bytes: plan.total_bytes,
             failures: Vec::new(),
+            deferred: 0,
         };
         *self.planned.lock().unwrap_or_else(|e| e.into_inner()) = keys;
         report

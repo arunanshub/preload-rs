@@ -6,4 +6,4 @@ mod prefetcher;
 
 pub use plan::{PrefetchPlan, PrefetchReport};
 pub use planner::{GreedyPrefetchPlanner, PrefetchPlanner};
-pub use prefetcher::{NoopPrefetcher, PosixFadvisePrefetcher, Prefetcher};
+pub use prefetcher::{NoopPrefetcher, Pacing, PosixFadvisePrefetcher, Prefetcher};

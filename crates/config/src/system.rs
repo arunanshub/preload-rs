@@ -29,6 +29,12 @@ pub struct System {
     /// 0 disables prefetch entirely.
     pub prefetch_concurrency: Option<usize>,
 
+    /// How many MiB per second prefetching may read from disk, so that it
+    /// doesn't slow down an app starting at the same time. Data already in
+    /// the page cache doesn't count. Each plan stops after one model cycle and
+    /// leaves the rest to the next plan. 0 reads the whole plan at once.
+    pub prefetch_rate: u64,
+
     /// How long to cache admission rejections.
     #[serde_as(as = "serde_with::DurationSeconds")]
     pub policy_cache_ttl: Duration,
@@ -67,6 +73,7 @@ impl Default for System {
             ],
             sortstrategy: SortStrategy::Block,
             prefetch_concurrency: None,
+            prefetch_rate: 20,
             policy_cache_ttl: Duration::from_secs(300),
             policy_cache_capacity: 1024,
             measure_hit_rate: true,
@@ -74,4 +81,25 @@ impl Default for System {
     }
 }
 
-impl System {}
+impl System {
+    /// [`Self::prefetch_rate`] in bytes per second.
+    pub fn prefetch_rate_bytes(&self) -> u64 {
+        self.prefetch_rate.saturating_mul(1 << 20)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The rate is documented in MiB per second; read as bytes it would pace
+    /// prefetching a million times too slowly.
+    #[test]
+    fn the_prefetch_rate_is_in_mib_per_second() {
+        let system = System {
+            prefetch_rate: 20,
+            ..System::default()
+        };
+        assert_eq!(system.prefetch_rate_bytes(), 20 * 1024 * 1024);
+    }
+}

@@ -26,6 +26,10 @@ exclude_re = [
     "<impl Clock for SystemClock>::sleep",
     # The default log level for each -v count.
     "in init_tracing",
+    # Whether a paced step may start exactly at the end of its plan's window.
+    # The window is a soft bound on a 20 s cycle, and a real clock never lands
+    # on it exactly.
+    "replace > with >= in Pacer::reserve",
     # The no-op prefetcher already returns an empty report.
     "<impl Prefetcher for NoopPrefetcher>::execute",
     # O_NOCTTY and O_NOATIME share no bits, so `^` equals `|`. Dropping them
