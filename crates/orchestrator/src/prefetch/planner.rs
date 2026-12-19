@@ -22,6 +22,7 @@ pub struct GreedyPrefetchPlanner {
     memtotal: i32,
     memfree: i32,
     memcached: i32,
+    memavailable: i32,
     sort_cache: Mutex<HashMap<MapId, Option<MapSortMeta>>>,
 }
 
@@ -33,6 +34,7 @@ impl GreedyPrefetchPlanner {
             memtotal: policy.memtotal,
             memfree: policy.memfree,
             memcached: policy.memcached,
+            memavailable: policy.memavailable,
             sort_cache: Mutex::new(HashMap::new()),
         }
     }
@@ -40,6 +42,7 @@ impl GreedyPrefetchPlanner {
     fn available_kb(&self, mem: &MemStat) -> u64 {
         let mut available = self.memtotal as i64 * mem.total as i64 / 100;
         available += self.memfree as i64 * mem.free as i64 / 100;
+        available += self.memavailable as i64 * mem.available as i64 / 100;
         available = available.max(0);
         available += self.memcached as i64 * mem.cached as i64 / 100;
         available.max(0) as u64
@@ -234,12 +237,14 @@ mod tests {
             memtotal in -100i32..100,
             memfree in -100i32..100,
             memcached in -100i32..100,
+            memavailable in -100i32..100,
             total in 0u64..1024,
             free in 0u64..1024,
             cached in 0u64..1024,
+            available in 0u64..1024,
         ) {
             let mut config = Config::default();
-            config.model.memory = MemoryPolicy { memtotal, memfree, memcached };
+            config.model.memory = MemoryPolicy { memtotal, memfree, memcached, memavailable };
             config.system.sortstrategy = SortStrategy::None;
 
             let planner = GreedyPrefetchPlanner::new(&config);
@@ -260,6 +265,7 @@ mod tests {
                 total,
                 free,
                 cached,
+                available,
                 pagein: 0,
                 pageout: 0,
             };

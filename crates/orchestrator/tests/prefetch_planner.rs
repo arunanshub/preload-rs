@@ -16,6 +16,7 @@ fn planner_selects_maps_within_budget() {
         memtotal: 0,
         memfree: 100,
         memcached: 0,
+        memavailable: 0,
     };
     config.system.sortstrategy = SortStrategy::None;
 
@@ -35,6 +36,7 @@ fn planner_selects_maps_within_budget() {
         total: 0,
         free: 3,
         cached: 0,
+        available: 0,
         pagein: 0,
         pageout: 0,
     };
@@ -60,6 +62,7 @@ fn planner_sorts_by_block_with_score_tiebreak() {
         memtotal: 0,
         memfree: 100,
         memcached: 0,
+        memavailable: 0,
     };
     config.system.sortstrategy = SortStrategy::Block;
 
@@ -79,6 +82,7 @@ fn planner_sorts_by_block_with_score_tiebreak() {
         total: 0,
         free: 64,
         cached: 0,
+        available: 0,
         pagein: 0,
         pageout: 0,
     };
@@ -106,6 +110,7 @@ fn planner_sort_survives_maps_with_missing_files() {
         memtotal: 0,
         memfree: 100,
         memcached: 0,
+        memavailable: 0,
     };
     config.system.sortstrategy = SortStrategy::Block;
 
@@ -129,6 +134,7 @@ fn planner_sort_survives_maps_with_missing_files() {
         total: 0,
         free: 1024 * 1024,
         cached: 0,
+        available: 0,
         pagein: 0,
         pageout: 0,
     };
@@ -145,6 +151,7 @@ fn planner_sort_survives_nan_scores() {
         memtotal: 0,
         memfree: 100,
         memcached: 0,
+        memavailable: 0,
     };
     config.system.sortstrategy = SortStrategy::Path;
 
@@ -166,6 +173,7 @@ fn planner_sort_survives_nan_scores() {
         total: 0,
         free: 1024 * 1024,
         cached: 0,
+        available: 0,
         pagein: 0,
         pageout: 0,
     };
@@ -190,6 +198,7 @@ fn planner_sorts_by_inode_with_score_tiebreak() {
         memtotal: 0,
         memfree: 100,
         memcached: 0,
+        memavailable: 0,
     };
     config.system.sortstrategy = SortStrategy::Inode;
 
@@ -207,6 +216,7 @@ fn planner_sorts_by_inode_with_score_tiebreak() {
         total: 0,
         free: 64,
         cached: 0,
+        available: 0,
         pagein: 0,
         pageout: 0,
     };
@@ -219,4 +229,32 @@ fn planner_sorts_by_inode_with_score_tiebreak() {
         vec![map_b, map_a]
     };
     assert_eq!(plan.maps, expected);
+}
+
+#[test]
+fn default_budget_counts_reclaimable_page_cache() {
+    // Measured on a 16 GiB machine after its page cache filled with reclaimable
+    // data: little free memory, but almost all of it available.
+    const GIB_IN_KIB: u64 = 1024 * 1024;
+    let mem = MemStat {
+        total: 16 * GIB_IN_KIB,
+        free: 2 * GIB_IN_KIB,
+        cached: 12 * GIB_IN_KIB,
+        available: 15 * GIB_IN_KIB,
+        pagein: 0,
+        pageout: 0,
+    };
+
+    let planner = GreedyPrefetchPlanner::new(&Config::default());
+    let mut stores = Stores::default();
+    let mut prediction = Prediction::default();
+    let map_id = stores.ensure_map(MapSegment::new("/usr/lib/libbig.so", 0, 300 << 20, 0));
+    prediction.map_scores.insert(map_id, 0.5);
+
+    let plan = planner.plan(&prediction, &stores, &mem);
+
+    // -10% of total + 50% of available = 5.9 GiB.
+    let expected_kib = (16 * GIB_IN_KIB) as i64 * -10 / 100 + (15 * GIB_IN_KIB) as i64 * 50 / 100;
+    assert_eq!(plan.budget_bytes, expected_kib as u64 * 1024);
+    assert_eq!(plan.maps, vec![map_id]);
 }

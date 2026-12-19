@@ -80,11 +80,17 @@ All values are in seconds unless noted.
 Controls the prefetch budget as a weighted sum of memory stats. Each value is a
 percentage clamped to `-100..=100`.
 
-- `memtotal`: Percent of total memory to include in budget.
-- `memfree`: Percent of free memory to include.
-- `memcached`: Percent of cached memory to include.
+- `memtotal`: Percent of total memory (`MemTotal`) to include in budget.
+- `memfree`: Percent of free memory (`MemFree`) to include.
+- `memavailable`: Percent of available memory (`MemAvailable`) to include. This
+  is the kernel's estimate of memory that can be used without swapping,
+  including page cache it can reclaim.
+- `memcached`: Percent of cached memory (`Cached`) to include.
 
-Example: `memfree = 50` means the planner can use 50% of currently free memory.
+The defaults are `memtotal = -10`, `memavailable = 50`, `memfree = 0` and
+`memcached = 0`: half of the available memory, minus 10% of RAM as a safety
+margin. `MemFree` is a poor signal on a machine that has been up for a while,
+because the page cache fills almost all free memory.
 
 ### `[system]`
 

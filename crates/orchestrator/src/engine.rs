@@ -463,6 +463,7 @@ mod tests {
                         total: 1,
                         free: 1,
                         cached: 1,
+                        available: 0,
                         pagein: 0,
                         pageout: 0,
                     },
