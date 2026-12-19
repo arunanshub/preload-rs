@@ -29,6 +29,16 @@ pub struct Cli {
     #[arg(long)]
     pub no_prefetch: bool,
 
+    /// Record every scan to this trace file, appending if it exists. The file
+    /// lists every program run, so it is readable only by its owner.
+    #[arg(long, value_name = "FILE", conflicts_with = "replay")]
+    pub record: Option<PathBuf>,
+
+    /// Replay a recorded trace through the model, log how much of each launch
+    /// the predictions covered, and exit. Reads no state and prefetches nothing.
+    #[arg(long, value_name = "FILE")]
+    pub replay: Option<PathBuf>,
+
     /// Increase verbosity (-v, -vv, -vvv).
     #[arg(short, long, action = clap::ArgAction::Count)]
     pub verbose: u8,
@@ -160,6 +170,8 @@ mod tests {
             once: false,
             no_persist: false,
             no_prefetch: false,
+            record: None,
+            replay: None,
             verbose: 0,
         }
     }

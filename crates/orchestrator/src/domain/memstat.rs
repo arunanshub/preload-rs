@@ -2,7 +2,7 @@
 
 /// System memory statistics. All values are in KiB, as in `/proc/meminfo`
 /// and `/proc/vmstat`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct MemStat {
     /// Total usable RAM (`MemTotal`).
     pub total: u64,

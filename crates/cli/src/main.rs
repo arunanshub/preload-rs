@@ -3,6 +3,7 @@
 mod cli;
 mod signals;
 
+use anyhow::Context;
 use clap::Parser;
 use cli::Cli;
 use config::Config;
@@ -13,6 +14,7 @@ use orchestrator::{
     persistence::{NoopRepository, SqliteRepository},
     prediction::MarkovPredictor,
     prefetch::{GreedyPrefetchPlanner, NoopPrefetcher, PosixFadvisePrefetcher, Prefetcher},
+    replay::{RecordingScanner, open_trace},
 };
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
@@ -24,6 +26,22 @@ async fn main() -> anyhow::Result<()> {
     let cli = Cli::parse();
     init_tracing(cli.verbose);
     let config = load_config_from_cli(&cli)?;
+
+    if let Some(path) = &cli.replay {
+        let file = std::fs::File::open(path)
+            .with_context(|| format!("cannot open the trace {}", path.display()))?;
+        let trace = std::io::BufReader::new(file);
+        let report = orchestrator::replay::replay(config, trace).await?;
+        let hit_rate = report.hit_rate;
+        info!(
+            scans = report.scans,
+            launches = hit_rate.launches,
+            mapped_bytes = hit_rate.mapped_bytes,
+            resident_bytes = hit_rate.resident_bytes,
+            "replay finished"
+        );
+        return Ok(());
+    }
 
     let repo = if cli.no_persist {
         Box::new(NoopRepository) as Box<dyn orchestrator::persistence::StateRepository>
@@ -38,7 +56,14 @@ async fn main() -> anyhow::Result<()> {
     let reload_bundle = build_reload_bundle(config.clone(), cli.no_prefetch);
 
     let services = Services {
-        scanner: Box::new(ProcfsScanner),
+        scanner: match &cli.record {
+            Some(path) => {
+                let trace = open_trace(path)
+                    .with_context(|| format!("cannot record to {}", path.display()))?;
+                Box::new(RecordingScanner::new(ProcfsScanner, trace))
+            }
+            None => Box::new(ProcfsScanner),
+        },
         admission: reload_bundle.admission,
         updater: reload_bundle.updater,
         predictor: reload_bundle.predictor,

@@ -37,6 +37,8 @@ so program startup feels faster. It is designed for Linux systems.
 - `--once` Run a single tick and exit.
 - `--no-persist` Disable persistence entirely.
 - `--no-prefetch` Disable prefetch I/O (observe/predict only).
+- `--record FILE` Record every scan to a trace file (see below).
+- `--replay FILE` Replay a trace through the model, log the hit rate, and exit.
 - `-v, --verbose` Increase log verbosity (`-v`, `-vv`, `-vvv`).
 
 ## Configuration file locations and precedence
@@ -146,6 +148,31 @@ because the page cache fills almost all free memory.
   ```bash
   cargo run -p preload-rs -- --once
   ```
+
+- **Compare settings on your own usage:** record a trace while you work,
+  then replay it with each config you want to compare.
+
+  ```bash
+  preload-rs --record ~/preload-trace.jsonl
+  preload-rs --config a.toml --replay ~/preload-trace.jsonl
+  preload-rs --config b.toml --replay ~/preload-trace.jsonl
+  ```
+
+  A replay starts from an empty model, plays the scans back in order and
+  logs `replay finished` with `scans`, `launches`, `mapped_bytes` and
+  `resident_bytes`. It reads no state, touches no disk cache and ignores
+  `doscan`, `dopredict` and `measure_hit_rate`. A launch counts as resident
+  only for the maps the plan just before it held, so the score measures the
+  predictor and planner, not what the kernel cached by itself.
+
+  The trace is a JSON-lines file: one line per scan naming the running
+  processes, plus a line for each set of maps the segment has not seen yet,
+  so maps that do not change are written once. It lists every program you ran
+  and every file they mapped, so preload creates it readable only by its
+  owner; treat it as private. Recording appends a new segment each time the
+  daemon starts. If a write fails, as on a full disk, recording stops and
+  the daemon goes on; a replay of that trace names the line that was cut
+  off, and deleting that line repairs it.
 
 ## Operational notes and safety
 
