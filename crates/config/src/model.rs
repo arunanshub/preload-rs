@@ -33,15 +33,25 @@ pub struct Model {
     pub memory: MemoryPolicy,
 }
 
+/// Default decay: a one-week half-life, as in the preload thesis
+/// (`model.halflife = 168` hours). Long enough that daily and weekly habits
+/// survive between uses.
+const DEFAULT_DECAY: f32 = std::f32::consts::LN_2 / (168.0 * 3600.0);
+
+/// Default active-set window. Markov edges between exes not seen for this long
+/// are dropped together with what they learned, so it must comfortably exceed
+/// the gap between uses of a regularly used app.
+const DEFAULT_ACTIVE_WINDOW: Duration = Duration::from_secs(7 * 24 * 60 * 60);
+
 impl Default for Model {
     fn default() -> Self {
         Self {
             cycle: Duration::from_secs(20),
             use_correlation: true,
             minsize: 2_000_000,
-            active_window: Duration::from_secs(6 * 60 * 60),
+            active_window: DEFAULT_ACTIVE_WINDOW,
             half_life: None,
-            decay: 0.01,
+            decay: DEFAULT_DECAY,
             memory: MemoryPolicy::default(),
         }
     }
@@ -57,5 +67,17 @@ impl Model {
             return 0.0;
         }
         self.decay.max(0.0)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn default_decay_is_a_one_week_half_life() {
+        let half_life_secs = std::f32::consts::LN_2 / Model::default().decay_factor();
+        let week_secs = 7.0 * 24.0 * 3600.0;
+        assert!((half_life_secs - week_secs).abs() / week_secs < 1e-4);
     }
 }
