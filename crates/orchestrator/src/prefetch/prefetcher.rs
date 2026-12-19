@@ -171,12 +171,19 @@ mod tests {
 
     proptest! {
         #[test]
+        /// Each chunk must fit the kernel's default readahead window, or the
+        /// kernel skips its tail, and chunks must be no smaller than needed,
+        /// or a large map costs thousands of extra syscalls.
         fn willneed_chunks_tile_the_range(offset in 0i64..1 << 40, length in 1i64..64 << 20) {
-            let chunks: Vec<_> = willneed_chunks(offset, length).collect();
+            const DEFAULT_READAHEAD: i64 = 128 * 1024;
+            let needed = (length as u64).div_ceil(DEFAULT_READAHEAD as u64) as usize;
+            // `take` stops a broken iterator that never ends from filling memory.
+            let chunks: Vec<_> = willneed_chunks(offset, length).take(needed + 1).collect();
+            prop_assert_eq!(chunks.len(), needed);
             let mut expected_start = offset;
             for (start, len) in &chunks {
                 prop_assert_eq!(*start, expected_start);
-                prop_assert!(*len > 0 && *len <= WILLNEED_CHUNK);
+                prop_assert!(*len > 0 && *len <= DEFAULT_READAHEAD);
                 expected_start = start + len;
             }
             prop_assert_eq!(expected_start, offset + length);

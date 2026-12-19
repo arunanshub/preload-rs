@@ -67,13 +67,14 @@ const MAINTENANCE_INTERVAL: std::time::Duration = std::time::Duration::from_secs
 impl PreloadEngine {
     /// Create a new engine with empty state. No persistence is read.
     pub async fn new(config: Config, services: Services) -> Result<Self, Error> {
+        let now = services.clock.now();
         Ok(Self {
             config,
             services,
             stores: Stores::default(),
             scan_id: 0,
-            last_save: Instant::now(),
-            last_maintenance: Instant::now(),
+            last_save: now,
+            last_maintenance: now,
         })
     }
 
@@ -81,13 +82,14 @@ impl PreloadEngine {
     pub async fn load(config: Config, services: Services) -> Result<Self, Error> {
         let snapshot = services.repo.load().await?;
         let stores = Self::stores_from_snapshot(snapshot, config.model.active_window.as_secs())?;
+        let now = services.clock.now();
         let mut engine = Self {
             config,
             services,
             stores,
             scan_id: 0,
-            last_save: Instant::now(),
-            last_maintenance: Instant::now(),
+            last_save: now,
+            last_maintenance: now,
         };
         engine.prune_missing_files();
         Ok(engine)
@@ -179,7 +181,10 @@ impl PreloadEngine {
         loop {
             let tick_start = self.services.clock.now();
             let mut did_tick = false;
+            // `biased` polls the branches in order: a shutdown or a control
+            // event is handled before another tick starts, not by chance.
             tokio::select! {
+                biased;
                 _ = cancel.cancelled() => {
                     if self.config.persistence.save_on_shutdown {
                         let _ = self.save().await;
@@ -196,9 +201,12 @@ impl PreloadEngine {
                 }
             }
 
-            if self.last_maintenance.elapsed() >= MAINTENANCE_INTERVAL {
+            // All timing goes through `Clock`, so tests can drive the loop
+            // through hours of model time without waiting.
+            let now = self.services.clock.now();
+            if now.duration_since(self.last_maintenance) >= MAINTENANCE_INTERVAL {
                 self.prune_missing_files();
-                self.last_maintenance = Instant::now();
+                self.last_maintenance = now;
             }
 
             let autosave = self
@@ -207,16 +215,13 @@ impl PreloadEngine {
                 .autosave_interval
                 .unwrap_or(self.config.system.autosave);
 
-            if autosave.as_secs() > 0 {
-                let elapsed = self.last_save.elapsed();
-                if elapsed >= autosave {
-                    self.save().await?;
-                    self.last_save = Instant::now();
-                }
+            if autosave.as_secs() > 0 && now.duration_since(self.last_save) >= autosave {
+                self.save().await?;
+                self.last_save = now;
             }
 
             if did_tick {
-                let elapsed = tick_start.elapsed();
+                let elapsed = now.duration_since(tick_start);
                 if elapsed < self.config.model.cycle {
                     let sleep_for = self.config.model.cycle - elapsed;
                     self.services.clock.sleep(sleep_for).await;
@@ -264,7 +269,7 @@ impl PreloadEngine {
             }
             ControlEvent::SaveNow => {
                 self.save().await?;
-                self.last_save = Instant::now();
+                self.last_save = self.services.clock.now();
                 info!("state saved");
             }
         }

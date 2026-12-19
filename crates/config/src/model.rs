@@ -80,4 +80,19 @@ mod tests {
         let week_secs = 7.0 * 24.0 * 3600.0;
         assert!((half_life_secs - week_secs).abs() / week_secs < 1e-4);
     }
+
+    /// `half_life` is the readable way to set the decay, so it wins over
+    /// `decay`. A zero half-life turns decay off instead of dividing by zero.
+    #[test]
+    fn half_life_overrides_decay() {
+        let model = |half_life| Model {
+            half_life,
+            decay: 0.5,
+            ..Model::default()
+        };
+        let ten_seconds = model(Some(Duration::from_secs(10))).decay_factor();
+        assert!((ten_seconds - std::f32::consts::LN_2 / 10.0).abs() < 1e-7);
+        assert_eq!(model(Some(Duration::ZERO)).decay_factor(), 0.0);
+        assert_eq!(model(None).decay_factor(), 0.5);
+    }
 }

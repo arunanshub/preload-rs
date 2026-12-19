@@ -150,7 +150,8 @@ async fn engine_tick_flows_through_pipeline() {
     };
 
     let mut engine = PreloadEngine::new(config, services).await.unwrap();
-    let _ = engine.tick().await.unwrap();
+    let report = engine.tick().await.unwrap();
+    assert_eq!(report.prediction.num_maps_scored, 2, "{report:?}");
 
     let plans = SpyPrefetcher::take_inner(&spy_handle);
     assert_eq!(plans.len(), 1);
@@ -226,6 +227,11 @@ async fn engine_persists_and_loads_state() {
     let mut engine = PreloadEngine::new(config.clone(), services).await.unwrap();
     let _ = engine.tick().await.unwrap();
     engine.save().await.unwrap();
+    let saved_times = (
+        engine.stores().model_time,
+        engine.stores().last_accounting_time,
+    );
+    assert_ne!(saved_times, (0, 0), "the tick advanced model time");
 
     let repo = SqliteRepository::new(db_path).await.unwrap();
     let services = Services {
@@ -243,6 +249,12 @@ async fn engine_persists_and_loads_state() {
 
     let engine = PreloadEngine::load(config, services).await.unwrap();
     let stores = engine.stores();
+    // Model time keeps counting from where it stopped, so time-decayed
+    // statistics and the active window stay consistent across restarts.
+    assert_eq!(
+        (stores.model_time, stores.last_accounting_time),
+        saved_times
+    );
 
     let exe_id = stores
         .exes

@@ -38,7 +38,10 @@ impl MarkovPredictor {
             .map(|e| e.total_running_time)
             .unwrap_or(0);
 
-        if t == 0 || a_time == 0 || b_time == 0 || a_time >= t || b_time >= t {
+        // An exe that ran for the whole model time has no variance to correlate
+        // with, and `t - a_time` below would underflow if restored state says
+        // it ran longer. An exe that never ran gives a zero denominator.
+        if a_time >= t || b_time >= t {
             return 0.0;
         }
 

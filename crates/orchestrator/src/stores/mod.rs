@@ -15,7 +15,6 @@ pub use map_store::MapStore;
 pub use markov_graph::MarkovGraph;
 
 use crate::domain::{Exe, ExeId, ExeKey, MapId, MapSegment, MarkovState};
-use std::collections::HashSet;
 use std::path::Path;
 
 #[derive(Debug, Default)]
@@ -48,10 +47,6 @@ impl Stores {
 
     pub fn ensure_markov_edge(&mut self, a: ExeId, b: ExeId, now: u64, state: MarkovState) -> bool {
         self.markov.ensure_edge(a, b, now, state)
-    }
-
-    pub fn active_exes(&self) -> HashSet<ExeId> {
-        self.active.exes()
     }
 
     /// Remove an exe together with its map attachments, Markov edges and
@@ -118,6 +113,7 @@ pub struct PruneReport {
 mod tests {
     use super::*;
     use proptest::prelude::*;
+    use std::collections::HashSet;
     use std::path::PathBuf;
 
     proptest! {

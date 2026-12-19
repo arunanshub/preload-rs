@@ -59,6 +59,10 @@ mod unix {
         assert!(combined.contains("config reloaded"));
         assert!(combined.contains("state saved"));
         assert!(combined.matches("current config").count() >= 2);
+        assert!(
+            combined.contains("shutdown requested"),
+            "SIGINT must stop the daemon through its shutdown path"
+        );
 
         Ok(())
     }

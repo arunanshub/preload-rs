@@ -4,7 +4,8 @@ use crate::domain::{MapSegment, MemStat};
 use crate::error::Error;
 use crate::observation::{Observation, ObservationEvent, ScanWarning, Scanner};
 use procfs::process::MMapPath;
-use procfs::{Current, Meminfo, page_size, vmstat};
+use procfs::{Current, Meminfo, vmstat};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use tracing::{trace, warn};
 
@@ -25,21 +26,22 @@ impl ProcfsScanner {
     }
 
     fn read_memstat() -> Result<MemStat, Error> {
-        let mem = Meminfo::current()?;
-        let vm = vmstat()?;
-        let page = page_size() as i64;
-        let pagein = vm.get("pgpgin").map(|v| v * page / 1024).unwrap_or(0);
-        let pageout = vm.get("pgpgout").map(|v| v * page / 1024).unwrap_or(0);
+        Ok(memstat_from(&Meminfo::current()?, &vmstat()?))
+    }
+}
 
-        // `procfs` converts /proc/meminfo values to bytes; MemStat is in KiB.
-        Ok(MemStat {
-            total: mem.mem_total / 1024,
-            free: mem.mem_free / 1024,
-            cached: mem.cached / 1024,
-            available: mem.mem_available.unwrap_or(mem.mem_free) / 1024,
-            pagein,
-            pageout,
-        })
+/// `procfs` converts `/proc/meminfo` to bytes, while the kernel already counts
+/// `pgpgin` and `pgpgout` in KiB (`mm/vmstat.c` halves the 512-byte sector
+/// count). `MemStat` is in KiB throughout, so the planner's budget formula and
+/// any log of these values read the same units as `/proc/meminfo`.
+fn memstat_from(mem: &Meminfo, vm: &HashMap<String, i64>) -> MemStat {
+    MemStat {
+        total: mem.mem_total / 1024,
+        free: mem.mem_free / 1024,
+        cached: mem.cached / 1024,
+        available: mem.mem_available.unwrap_or(mem.mem_free) / 1024,
+        pagein: vm.get("pgpgin").copied().unwrap_or(0),
+        pageout: vm.get("pgpgout").copied().unwrap_or(0),
     }
 }
 
@@ -113,5 +115,59 @@ impl Scanner for ProcfsScanner {
 
         trace!(scan_id, event_count = events.len(), "observation collected");
         Ok(events)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use procfs::FromRead;
+
+    /// `/proc/meminfo` captured from a 16 GiB machine.
+    const MEMINFO: &str = include_str!("../../tests/fixtures/meminfo");
+
+    fn vmstat_with(pgpgin: i64, pgpgout: i64) -> HashMap<String, i64> {
+        HashMap::from([
+            ("pgpgin".to_string(), pgpgin),
+            ("pgpgout".to_string(), pgpgout),
+        ])
+    }
+
+    /// The planner sizes the prefetch budget from these figures as KiB. A
+    /// figure in the wrong unit makes the budget 1024 times too large or small.
+    #[test]
+    fn memstat_reports_kib_as_proc_meminfo_does() {
+        let mem = Meminfo::from_read(MEMINFO.as_bytes()).unwrap();
+
+        let stat = memstat_from(&mem, &vmstat_with(5_000, 7_000));
+
+        assert_eq!(
+            stat,
+            MemStat {
+                total: 16_473_120,
+                free: 13_665_896,
+                cached: 2_423_976,
+                available: 15_904_836,
+                pagein: 5_000,
+                pageout: 7_000,
+            }
+        );
+    }
+
+    /// Kernels before 3.14 have no `MemAvailable`. Free memory is the closest
+    /// figure they report.
+    #[test]
+    fn memstat_falls_back_to_free_memory_without_mem_available() {
+        let old_kernel: String = MEMINFO
+            .lines()
+            .filter(|line| !line.starts_with("MemAvailable:"))
+            .map(|line| format!("{line}\n"))
+            .collect();
+        let mem = Meminfo::from_read(old_kernel.as_bytes()).unwrap();
+
+        let stat = memstat_from(&mem, &HashMap::new());
+
+        assert_eq!(stat.available, 13_665_896);
+        assert_eq!((stat.pagein, stat.pageout), (0, 0));
     }
 }

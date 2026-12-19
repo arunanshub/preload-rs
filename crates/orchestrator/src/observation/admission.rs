@@ -53,7 +53,6 @@ pub struct DefaultAdmissionPolicy {
     cache_hits: AtomicU64,
     cache_misses: AtomicU64,
     cache_inserts: AtomicU64,
-    cache_invalidations: AtomicU64,
 }
 
 impl DefaultAdmissionPolicy {
@@ -81,7 +80,6 @@ impl DefaultAdmissionPolicy {
             cache_hits: AtomicU64::new(0),
             cache_misses: AtomicU64::new(0),
             cache_inserts: AtomicU64::new(0),
-            cache_invalidations: AtomicU64::new(0),
         }
     }
 
@@ -120,7 +118,6 @@ impl Clone for DefaultAdmissionPolicy {
             cache_hits: AtomicU64::new(0),
             cache_misses: AtomicU64::new(0),
             cache_inserts: AtomicU64::new(0),
-            cache_invalidations: AtomicU64::new(0),
         }
     }
 }
@@ -170,7 +167,6 @@ impl AdmissionPolicy for DefaultAdmissionPolicy {
         } else {
             Completeness::Partial
         };
-        self.cache_clear(&candidate.path);
         AdmissionDecision::Accept { completeness }
     }
 
@@ -187,7 +183,6 @@ impl AdmissionPolicy for DefaultAdmissionPolicy {
             cache_hits: self.cache_hits.load(Ordering::Relaxed),
             cache_misses: self.cache_misses.load(Ordering::Relaxed),
             cache_inserts: self.cache_inserts.load(Ordering::Relaxed),
-            cache_invalidations: self.cache_invalidations.load(Ordering::Relaxed),
             cache_entries: entries,
             cache_capacity: self.cache_capacity,
             cache_ttl: self.cache_ttl,
@@ -202,13 +197,6 @@ impl DefaultAdmissionPolicy {
             self.cache_inserts.fetch_add(1, Ordering::Relaxed);
         }
     }
-
-    fn cache_clear(&self, path: &Path) {
-        if let Some(cache) = &self.cache {
-            cache.invalidate(path);
-            self.cache_invalidations.fetch_add(1, Ordering::Relaxed);
-        }
-    }
 }
 
 #[derive(Debug, Clone)]
@@ -217,7 +205,6 @@ pub struct AdmissionPolicyStats {
     pub cache_hits: u64,
     pub cache_misses: u64,
     pub cache_inserts: u64,
-    pub cache_invalidations: u64,
     pub cache_entries: u64,
     pub cache_capacity: usize,
     pub cache_ttl: Duration,
@@ -252,6 +239,9 @@ mod tests {
         for exe in ["/usr/sbin/sshd", "/home/user/a.out", "/tmp/x"] {
             assert!(!policy.allow_exe(Path::new(exe)), "{exe} admitted");
         }
+        for map in ["/home/user/.cache/app/blob.so", "/tmp/x.so"] {
+            assert!(!policy.allow_map(Path::new(map)), "{map} admitted");
+        }
     }
 
     #[test]
@@ -261,6 +251,24 @@ mod tests {
         let path_deny = Path::new("/usr/bin/deny/app");
         assert!(DefaultAdmissionPolicy::accept_path(path_allow, &prefixes));
         assert!(!DefaultAdmissionPolicy::accept_path(path_deny, &prefixes));
+    }
+
+    /// Config files merge, so the same prefix can end up both allowed and
+    /// denied, for example when a user's file denies a directory that the
+    /// system file allows. The denial must win.
+    #[test]
+    fn a_prefix_both_allowed_and_denied_is_denied() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("preload.toml");
+        std::fs::write(
+            &path,
+            "[system]\nexeprefix = [\"/opt/\", \"!/opt/\"]\nmapprefix = [\"/opt/\", \"!/opt/\"]\n",
+        )
+        .unwrap();
+        let policy = DefaultAdmissionPolicy::new(&Config::load(&path).unwrap());
+
+        assert!(!policy.allow_exe(Path::new("/opt/app/bin")));
+        assert!(!policy.allow_map(Path::new("/opt/app/lib.so")));
     }
 
     #[test]
@@ -411,14 +419,32 @@ mod tests {
 
     proptest! {
         #[test]
-        fn accept_path_matches_reference(
-            prefixes in prop::collection::vec(prefix_strategy(), 0..10),
-            path in path_strategy(),
-        ) {
+        fn accept_path_matches_reference((path, prefixes) in path_and_prefixes()) {
             let expected = reference_accept_path(&path, &prefixes);
             let actual = DefaultAdmissionPolicy::accept_path(Path::new(&path), &prefixes);
             prop_assert_eq!(actual, expected);
         }
+    }
+
+    /// A path with prefixes to judge it by. Random prefixes almost never
+    /// match a random path, so about half are cut from the path itself, which
+    /// makes the longest match and its negation decide most cases.
+    fn path_and_prefixes() -> impl Strategy<Value = (String, Vec<String>)> {
+        path_strategy().prop_flat_map(|path| {
+            let cut = (any::<bool>(), 1..=path.len()).prop_map({
+                let path = path.clone();
+                move |(negate, end)| {
+                    let prefix = &path[..end];
+                    if negate {
+                        format!("!{prefix}")
+                    } else {
+                        prefix.to_string()
+                    }
+                }
+            });
+            let prefix = prop_oneof![prefix_strategy(), cut];
+            (Just(path), prop::collection::vec(prefix, 0..10))
+        })
     }
 
     fn path_strategy() -> impl Strategy<Value = String> {
