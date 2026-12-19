@@ -32,6 +32,7 @@ them to learn why preload-rs works the way it does before you change it.
 | [0005](0005-record-and-replay.md) | Record real usage and replay it through the model | #319 |
 | [0006](0006-paced-prefetch.md) | Read prefetched files at a steady pace | #320 |
 | [0007](0007-touched-ranges.md) | Prefetch only the parts of files that apps touch | #325 |
+| [0008](0008-restart-restores-the-model.md) | A restart carries on with the same model | #327 |
 
 ## Adding a record
 

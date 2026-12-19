@@ -1,6 +1,6 @@
 #![forbid(unsafe_code)]
 
-use crate::domain::{MapKey, TouchedBlocks};
+use crate::domain::{MapKey, MarkovState, TouchedBlocks};
 use std::path::PathBuf;
 use std::time::SystemTime;
 
@@ -29,11 +29,13 @@ pub struct StateSnapshot {
     pub markov_edges: Vec<MarkovRecord>,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct ExeRecord {
     pub path: PathBuf,
     pub total_running_time: u64,
     pub last_seen_time: Option<u64>,
+    /// Running at the last scan before the save.
+    pub running: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -52,11 +54,16 @@ pub struct ExeMapRecord {
     pub prob: f32,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct MarkovRecord {
     pub exe_a: PathBuf,
     pub exe_b: PathBuf,
     pub time_to_leave: [f32; 4],
     pub transition_prob: [[f32; 4]; 4],
     pub both_running_time: u64,
+    /// The edge's state and clocks, seen from `exe_a`. `None` in a state
+    /// saved before preload kept them.
+    pub state: Option<MarkovState>,
+    pub last_change_time: Option<u64>,
+    pub state_last_left: Option<[u64; 4]>,
 }

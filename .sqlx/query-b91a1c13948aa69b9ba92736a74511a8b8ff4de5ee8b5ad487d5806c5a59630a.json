@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO markovs (exe_a, exe_b, time_to_leave, transition_prob, both_running_time, state, last_change_time, state_last_left) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 8
+    },
+    "nullable": []
+  },
+  "hash": "b91a1c13948aa69b9ba92736a74511a8b8ff4de5ee8b5ad487d5806c5a59630a"
+}

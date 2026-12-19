@@ -24,6 +24,23 @@ impl MarkovState {
     pub fn index(self) -> usize {
         self as usize
     }
+
+    /// The state with this [`index`](Self::index), if there is one.
+    pub fn from_index(index: usize) -> Option<Self> {
+        [Self::Neither, Self::AOnly, Self::BOnly, Self::Both]
+            .get(index)
+            .copied()
+    }
+
+    /// The same state seen from the other end of the edge: "only A runs"
+    /// becomes "only B runs".
+    fn mirrored(self) -> Self {
+        match self {
+            Self::AOnly => Self::BOnly,
+            Self::BOnly => Self::AOnly,
+            other => other,
+        }
+    }
 }
 
 impl fmt::Debug for MarkovState {
@@ -38,7 +55,7 @@ impl fmt::Debug for MarkovState {
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct MarkovEdge {
     pub state: MarkovState,
     pub last_change_time: u64,
@@ -57,6 +74,27 @@ impl MarkovEdge {
             time_to_leave: [0.0; 4],
             transition_prob: [[0.0; 4]; 4],
             both_running_time: 0,
+        }
+    }
+
+    /// The same edge with A and B swapped. An edge's statistics are indexed by
+    /// state, so swapping its ends swaps the "only A" and "only B" entries.
+    pub fn mirrored(&self) -> Self {
+        let at = |state: usize| {
+            MarkovState::from_index(state)
+                .expect("a state index")
+                .mirrored()
+                .index()
+        };
+        Self {
+            state: self.state.mirrored(),
+            last_change_time: self.last_change_time,
+            state_last_left: std::array::from_fn(|s| self.state_last_left[at(s)]),
+            time_to_leave: std::array::from_fn(|s| self.time_to_leave[at(s)]),
+            transition_prob: std::array::from_fn(|from| {
+                std::array::from_fn(|to| self.transition_prob[at(from)][at(to)])
+            }),
+            both_running_time: self.both_running_time,
         }
     }
 

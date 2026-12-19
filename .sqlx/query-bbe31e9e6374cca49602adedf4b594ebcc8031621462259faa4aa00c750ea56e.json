@@ -1,0 +1,110 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT exe_a as \"exe_a!\", exe_b as \"exe_b!\", time_to_leave as \"time_to_leave!\", transition_prob as \"transition_prob!\", both_running_time as \"both_running_time!\", state, last_change_time, state_last_left FROM markovs",
+  "describe": {
+    "columns": [
+      {
+        "name": "exe_a!",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "markovs",
+            "name": "exe_a"
+          }
+        }
+      },
+      {
+        "name": "exe_b!",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "markovs",
+            "name": "exe_b"
+          }
+        }
+      },
+      {
+        "name": "time_to_leave!",
+        "ordinal": 2,
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "markovs",
+            "name": "time_to_leave"
+          }
+        }
+      },
+      {
+        "name": "transition_prob!",
+        "ordinal": 3,
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "markovs",
+            "name": "transition_prob"
+          }
+        }
+      },
+      {
+        "name": "both_running_time!",
+        "ordinal": 4,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "markovs",
+            "name": "both_running_time"
+          }
+        }
+      },
+      {
+        "name": "state",
+        "ordinal": 5,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "markovs",
+            "name": "state"
+          }
+        }
+      },
+      {
+        "name": "last_change_time",
+        "ordinal": 6,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "markovs",
+            "name": "last_change_time"
+          }
+        }
+      },
+      {
+        "name": "state_last_left",
+        "ordinal": 7,
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "markovs",
+            "name": "state_last_left"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      true,
+      true
+    ]
+  },
+  "hash": "bbe31e9e6374cca49602adedf4b594ebcc8031621462259faa4aa00c750ea56e"
+}

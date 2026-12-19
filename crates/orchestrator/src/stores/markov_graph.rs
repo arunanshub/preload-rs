@@ -19,6 +19,11 @@ impl MarkovGraph {
         true
     }
 
+    /// Put `edge` under `key`, replacing any edge already there.
+    pub fn insert(&mut self, key: EdgeKey, edge: MarkovEdge) {
+        self.edges.insert(key, edge);
+    }
+
     pub fn iter(&self) -> impl Iterator<Item = (EdgeKey, &MarkovEdge)> {
         self.edges.iter().map(|(k, v)| (*k, v))
     }
