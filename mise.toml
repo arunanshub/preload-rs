@@ -1,5 +1,6 @@
 [tools]
 "aqua:nextest-rs/nextest/cargo-nextest" = "latest"
+"cargo:cargo-mutants" = "latest"
 
 [settings]
 lockfile = true
