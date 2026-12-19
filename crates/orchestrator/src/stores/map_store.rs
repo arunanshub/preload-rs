@@ -33,6 +33,13 @@ impl MapStore {
         self.by_key.get(key).copied()
     }
 
+    /// Remove a map and its key mapping.
+    pub fn remove(&mut self, id: MapId) -> Option<MapSegment> {
+        let map = self.maps.remove(id)?;
+        self.by_key.remove(&map.key());
+        Some(map)
+    }
+
     pub fn iter(&self) -> impl Iterator<Item = (MapId, &MapSegment)> {
         self.maps.iter()
     }

@@ -25,4 +25,4 @@ pub use prefetch::{
 
 pub use clock::{Clock, SystemClock};
 pub use domain::{Exe, ExeId, ExeKey, MapId, MapKey, MapSegment, MarkovEdge, MarkovState, MemStat};
-pub use stores::Stores;
+pub use stores::{PruneReport, Stores};
