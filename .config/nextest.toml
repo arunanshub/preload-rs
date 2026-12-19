@@ -1,0 +1,10 @@
+# Profile for cargo-mutants (selected in .cargo/mutants.toml).
+#
+# A mutant that makes a loop run forever is caught: a test fails at once.
+# But by default nextest waits for every running test before it stops, so a
+# test stuck in that loop holds the run until cargo-mutants reports a timeout,
+# and CI fails a mutant that the tests catch. Stop the run at the first
+# failure, and stop any test that runs much longer than the slowest real one.
+[profile.mutants]
+fail-fast = { max-fail = 1, terminate = "immediate" }
+slow-timeout = { period = "5s", terminate-after = 2, grace-period = "1s" }
