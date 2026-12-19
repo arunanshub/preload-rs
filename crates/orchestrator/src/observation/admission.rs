@@ -432,14 +432,32 @@ mod tests {
 
     proptest! {
         #[test]
-        fn accept_path_matches_reference(
-            prefixes in prop::collection::vec(prefix_strategy(), 0..10),
-            path in path_strategy(),
-        ) {
+        fn accept_path_matches_reference((path, prefixes) in path_and_prefixes()) {
             let expected = reference_accept_path(&path, &prefixes);
             let actual = DefaultAdmissionPolicy::accept_path(Path::new(&path), &prefixes);
             prop_assert_eq!(actual, expected);
         }
+    }
+
+    /// A path with prefixes to judge it by. Random prefixes almost never
+    /// match a random path, so about half are cut from the path itself, which
+    /// makes the longest match and its negation decide most cases.
+    fn path_and_prefixes() -> impl Strategy<Value = (String, Vec<String>)> {
+        path_strategy().prop_flat_map(|path| {
+            let cut = (any::<bool>(), 1..=path.len()).prop_map({
+                let path = path.clone();
+                move |(negate, end)| {
+                    let prefix = &path[..end];
+                    if negate {
+                        format!("!{prefix}")
+                    } else {
+                        prefix.to_string()
+                    }
+                }
+            });
+            let prefix = prop_oneof![prefix_strategy(), cut];
+            (Just(path), prop::collection::vec(prefix, 0..10))
+        })
     }
 
     fn path_strategy() -> impl Strategy<Value = String> {
