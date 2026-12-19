@@ -7,6 +7,7 @@ use orchestrator::persistence::{
     SqliteRepository, StateSnapshot, StoresSnapshot,
 };
 use std::path::PathBuf;
+use std::time::{Duration, UNIX_EPOCH};
 use tempfile::tempdir;
 
 #[tokio::test]
@@ -18,7 +19,7 @@ async fn sqlite_roundtrip_snapshot() {
         meta: SnapshotMeta {
             schema_version: SNAPSHOT_SCHEMA_VERSION,
             app_version: Some("test".into()),
-            created_at: None,
+            created_at: Some(UNIX_EPOCH + Duration::from_secs(1_700_000_000)),
         },
         state: StateSnapshot {
             model_time: 10,
@@ -58,4 +59,6 @@ async fn sqlite_roundtrip_snapshot() {
     assert_eq!(loaded.state.exe_maps.len(), 1);
     assert_eq!(loaded.state.markov_edges.len(), 1);
     assert_eq!(loaded.state.model_time, 10);
+    assert_eq!(loaded.state.last_accounting_time, 5);
+    assert_eq!(loaded.meta.created_at, snapshot.meta.created_at);
 }
