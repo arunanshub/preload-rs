@@ -233,6 +233,28 @@ mod tests {
     use std::time::Duration;
 
     #[test]
+    fn default_prefixes_admit_common_app_locations() {
+        let policy = DefaultAdmissionPolicy::new(&Config::default());
+        for exe in [
+            "/usr/bin/firefox",
+            "/opt/google/chrome/chrome",
+            "/snap/firefox/5091/usr/lib/firefox/firefox",
+        ] {
+            assert!(policy.allow_exe(Path::new(exe)), "{exe} rejected");
+        }
+        for map in [
+            "/usr/lib/x86_64-linux-gnu/libc.so.6",
+            "/opt/google/chrome/resources.pak",
+            "/snap/firefox/5091/usr/lib/firefox/libxul.so",
+        ] {
+            assert!(policy.allow_map(Path::new(map)), "{map} rejected");
+        }
+        for exe in ["/usr/sbin/sshd", "/home/user/a.out", "/tmp/x"] {
+            assert!(!policy.allow_exe(Path::new(exe)), "{exe} admitted");
+        }
+    }
+
+    #[test]
     fn prefix_matching_respects_negation() {
         let prefixes = ["/usr/bin", "!/usr/bin/deny"];
         let path_allow = Path::new("/usr/bin/ok");

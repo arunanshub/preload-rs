@@ -43,16 +43,22 @@ impl Default for System {
             doscan: true,
             dopredict: true,
             autosave: Duration::from_secs(3600),
+            // Third-party apps commonly live in /opt (Chrome, VS Code, ...)
+            // and snaps are mounted read-only at /snap/<name>/<revision>.
             mapprefix: vec![
                 "/usr/".into(),
                 "/lib/".into(),
                 "/var/cache/".into(),
+                "/opt/".into(),
+                "/snap/".into(),
                 "!/".into(),
             ],
             exeprefix: vec![
                 "!/usr/sbin/".into(),
                 "!/usr/local/sbin/".into(),
                 "/usr/".into(),
+                "/opt/".into(),
+                "/snap/".into(),
                 "!/".into(),
             ],
             sortstrategy: SortStrategy::Block,
