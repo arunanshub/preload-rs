@@ -111,6 +111,14 @@ because the page cache fills almost all free memory.
 - `sortstrategy`: `none | path | block | inode`.
 - `prefetch_concurrency`: Number of parallel prefetch workers. Omit the field
   for auto (CPU cores). `0` disables prefetch entirely.
+- `prefetch_rate`: How many MiB per second prefetching may read from disk
+  (default `20`). Reading a whole plan at once competes with an app that
+  starts at the same time: in our tests a 560 MB burst slowed a cold
+  Chromium launch by 36%, and pacing it at 20 MiB/s did not measurably slow
+  it. Only data that is not already in the page cache counts (this needs
+  Linux 6.5 or newer; older kernels count every byte). Each plan may read for
+  one `cycle`; what it hasn't read by then is left to the next plan, which
+  ranks maps by the newest prediction. `0` reads the whole plan at once.
 - `policy_cache_ttl`: Cache admission rejections for this many seconds. `0`
   disables caching.
 - `policy_cache_capacity`: Max number of cached rejection entries. `0` disables
@@ -178,7 +186,7 @@ because the page cache fills almost all free memory.
 
 - **Linux only:** uses `/proc` and `posix_fadvise`.
 - **Prefetching uses disk I/O:** it can increase I/O load on slow disks. Tune
-  `prefetch_concurrency` and memory budget to fit your system.
+  `prefetch_rate`, `prefetch_concurrency` and memory budget to fit your system.
 - **Permissions:** prefetch uses `posix_fadvise` on files; lack of permission can
   cause warnings but should not crash the daemon.
 

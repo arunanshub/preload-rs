@@ -1,10 +1,16 @@
 #![forbid(unsafe_code)]
 
+use crate::clock::Clock;
 use crate::prefetch::{PrefetchPlan, PrefetchReport};
 use crate::stores::Stores;
 use async_trait::async_trait;
 use futures::stream::{self, StreamExt};
 use nix::fcntl::PosixFadviseAdvice;
+use std::fs::File;
+use std::io;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 use tracing::warn;
 
 #[async_trait]
@@ -23,28 +29,150 @@ impl Prefetcher for NoopPrefetcher {
     }
 }
 
-#[derive(Debug, Clone)]
+/// Prefetches with `posix_fadvise(POSIX_FADV_WILLNEED)`, optionally paced so
+/// that its reads don't slow down an app that starts at the same time.
+#[derive(Clone)]
 pub struct PosixFadvisePrefetcher {
     concurrency: usize,
+    pacing: Option<Pacing>,
+}
+
+/// How fast a paced prefetcher may read from disk, and for how long.
+#[derive(Clone)]
+pub struct Pacing {
+    /// Bytes per second, shared by all workers. Only bytes that are not in the
+    /// page cache count: advising cached pages costs no I/O.
+    pub rate: u64,
+    /// How long after a plan starts the prefetcher may start new reads. Maps
+    /// it has not finished by then are left to the next plan, which is fresher.
+    pub window: Duration,
+    /// Where time comes from, so tests don't wait.
+    pub clock: Arc<dyn Clock>,
+}
+
+/// What became of one map of a plan.
+enum Outcome {
+    Read,
+    /// The plan's window ended before the whole map was advised.
+    Deferred,
 }
 
 impl PosixFadvisePrefetcher {
+    /// A prefetcher that advises the whole plan at once, with up to
+    /// `concurrency` maps in flight.
     pub fn new(concurrency: usize) -> Self {
-        Self { concurrency }
+        Self {
+            concurrency,
+            pacing: None,
+        }
     }
 
-    fn readahead(path: &std::path::Path, offset: i64, length: i64) -> Result<(), std::io::Error> {
-        let file = crate::files::open_quietly(path)?;
-        for (chunk_offset, chunk_length) in willneed_chunks(offset, length) {
-            nix::fcntl::posix_fadvise(
-                &file,
-                chunk_offset,
-                chunk_length,
-                PosixFadviseAdvice::POSIX_FADV_WILLNEED,
-            )
-            .map_err(std::io::Error::other)?;
+    /// Pace the reads as `pacing` says.
+    pub fn paced(mut self, pacing: Pacing) -> Self {
+        self.pacing = Some(pacing);
+        self
+    }
+
+    async fn prefetch(
+        path: PathBuf,
+        offset: i64,
+        length: i64,
+        pacer: Option<&Pacer>,
+    ) -> io::Result<Outcome> {
+        let file = Arc::new(blocking(move || crate::files::open_quietly(&path)).await?);
+        let Some(pacer) = pacer else {
+            blocking(move || advise(&file, offset, length)).await?;
+            return Ok(Outcome::Read);
+        };
+        for (batch_offset, batch_length) in chunks(offset, length, PACED_BATCH) {
+            let batch_file = Arc::clone(&file);
+            let cost =
+                blocking(move || Ok(uncached_bytes(&batch_file, batch_offset, batch_length)))
+                    .await?;
+            let Some(start_at) = pacer.reserve(pacer.clock.now(), cost) else {
+                return Ok(Outcome::Deferred);
+            };
+            let wait = start_at.saturating_duration_since(pacer.clock.now());
+            if !wait.is_zero() {
+                pacer.clock.sleep(wait).await;
+            }
+            let batch_file = Arc::clone(&file);
+            blocking(move || advise(&batch_file, batch_offset, batch_length)).await?;
         }
-        Ok(())
+        Ok(Outcome::Read)
+    }
+}
+
+/// Run blocking file I/O off the async workers.
+async fn blocking<T: Send + 'static>(
+    work: impl FnOnce() -> io::Result<T> + Send + 'static,
+) -> io::Result<T> {
+    tokio::task::spawn_blocking(work)
+        .await
+        .unwrap_or_else(|err| Err(io::Error::other(err)))
+}
+
+fn advise(file: &File, offset: i64, length: i64) -> io::Result<()> {
+    for (chunk_offset, chunk_length) in chunks(offset, length, WILLNEED_CHUNK) {
+        nix::fcntl::posix_fadvise(
+            file,
+            chunk_offset,
+            chunk_length,
+            PosixFadviseAdvice::POSIX_FADV_WILLNEED,
+        )
+        .map_err(io::Error::other)?;
+    }
+    Ok(())
+}
+
+/// The bytes of a range that are not in the page cache, which a WILLNEED on
+/// it would read. Without `cachestat(2)` (before Linux 6.5) every byte counts.
+fn uncached_bytes(file: &File, offset: i64, length: i64) -> u64 {
+    let (Ok(offset), Ok(length)) = (u64::try_from(offset), u64::try_from(length)) else {
+        return 0;
+    };
+    match cachestat::cachestat(file, offset, length) {
+        Ok(stat) => length.saturating_sub(stat.cache.saturating_mul(procfs::page_size())),
+        Err(_) => length,
+    }
+}
+
+/// Bytes advised per paced step. Each step waits for its share of the rate,
+/// so this sets how evenly the reads are spread: 2 MiB at 20 MiB/s is a step
+/// every 100 ms.
+const PACED_BATCH: i64 = 2 << 20;
+
+/// Hands out start times so that reads keep to a rate, and refuses any start
+/// after the plan's window.
+struct Pacer {
+    rate: u64,
+    deadline: Instant,
+    clock: Arc<dyn Clock>,
+    /// When the reads granted so far are done at the rate.
+    next: Mutex<Instant>,
+}
+
+impl Pacer {
+    fn new(pacing: &Pacing) -> Self {
+        let now = pacing.clock.now();
+        Self {
+            rate: pacing.rate.max(1),
+            deadline: now + pacing.window,
+            clock: Arc::clone(&pacing.clock),
+            next: Mutex::new(now),
+        }
+    }
+
+    /// When a read of `bytes` may start, or `None` if that is past the
+    /// window. A read that is refused costs nothing.
+    fn reserve(&self, now: Instant, bytes: u64) -> Option<Instant> {
+        let mut next = self.next.lock().unwrap_or_else(|e| e.into_inner());
+        let start_at = (*next).max(now);
+        if start_at > self.deadline {
+            return None;
+        }
+        *next = start_at + Duration::from_secs_f64(bytes as f64 / self.rate as f64);
+        Some(start_at)
     }
 }
 
@@ -59,9 +187,9 @@ impl PosixFadvisePrefetcher {
 const WILLNEED_CHUNK: i64 = 128 * 1024;
 
 /// Split `[offset, offset + length)` into consecutive ranges of at most
-/// [`WILLNEED_CHUNK`] bytes. A non-positive `length` yields the range unchanged
+/// `size` bytes. A non-positive `length` yields the range unchanged
 /// (`posix_fadvise` treats a length of 0 as "to the end of the file").
-fn willneed_chunks(offset: i64, length: i64) -> impl Iterator<Item = (i64, i64)> {
+fn chunks(offset: i64, length: i64, size: i64) -> impl Iterator<Item = (i64, i64)> {
     let end = offset.saturating_add(length.max(0));
     let mut next = Some(offset);
     std::iter::from_fn(move || {
@@ -73,7 +201,7 @@ fn willneed_chunks(offset: i64, length: i64) -> impl Iterator<Item = (i64, i64)>
         if start >= end {
             return None;
         }
-        let chunk = WILLNEED_CHUNK.min(end - start);
+        let chunk = size.min(end - start);
         next = Some(start + chunk);
         Some((start, chunk))
     })
@@ -85,7 +213,7 @@ impl Prefetcher for PosixFadvisePrefetcher {
         let mut report = PrefetchReport::default();
 
         let concurrency = self.concurrency.max(1);
-        let tasks: Vec<(crate::domain::MapKey, std::path::PathBuf, i64, i64)> = plan
+        let tasks: Vec<(crate::domain::MapKey, PathBuf, i64, i64)> = plan
             .maps
             .iter()
             .filter_map(|map_id| {
@@ -99,18 +227,11 @@ impl Prefetcher for PosixFadvisePrefetcher {
             })
             .collect();
 
+        let pacer = self.pacing.as_ref().map(Pacer::new);
+        let pacer = pacer.as_ref();
         let mut results = stream::iter(tasks)
             .map(|(map_key, path, offset, length)| async move {
-                let join =
-                    tokio::task::spawn_blocking(move || Self::readahead(&path, offset, length))
-                        .await;
-                match join {
-                    Ok(result) => (map_key, result),
-                    Err(err) => {
-                        let err = std::io::Error::other(err);
-                        (map_key, Err(err))
-                    }
-                }
+                (map_key, Self::prefetch(path, offset, length, pacer).await)
             })
             // Build the buffer once: rebuilding it per item started up to
             // `concurrency` tasks, kept one result and detached the rest.
@@ -118,7 +239,8 @@ impl Prefetcher for PosixFadvisePrefetcher {
 
         while let Some((map_key, result)) = results.next().await {
             match result {
-                Ok(()) => report.num_maps += 1,
+                Ok(Outcome::Read) => report.num_maps += 1,
+                Ok(Outcome::Deferred) => report.deferred += 1,
                 Err(err) => {
                     warn!(?map_key, %err, "prefetch failed");
                     report.failures.push(map_key);
@@ -173,7 +295,7 @@ mod tests {
             const DEFAULT_READAHEAD: i64 = 128 * 1024;
             let needed = (length as u64).div_ceil(DEFAULT_READAHEAD as u64) as usize;
             // `take` stops a broken iterator that never ends from filling memory.
-            let chunks: Vec<_> = willneed_chunks(offset, length).take(needed + 1).collect();
+            let chunks: Vec<_> = chunks(offset, length, WILLNEED_CHUNK).take(needed + 1).collect();
             prop_assert_eq!(chunks.len(), needed);
             let mut expected_start = offset;
             for (start, len) in &chunks {
@@ -186,7 +308,7 @@ mod tests {
 
         #[test]
         fn willneed_chunks_pass_through_non_positive_lengths(offset in 0i64..1 << 40, length in -16i64..=0) {
-            let chunks: Vec<_> = willneed_chunks(offset, length).collect();
+            let chunks: Vec<_> = chunks(offset, length, WILLNEED_CHUNK).collect();
             prop_assert_eq!(chunks, vec![(offset, length)]);
         }
     }

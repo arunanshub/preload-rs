@@ -77,6 +77,7 @@ impl Prefetcher for SpyPrefetcher {
             num_maps: plan.maps.len(),
             total_bytes: plan.total_bytes,
             failures: Vec::new(),
+            deferred: 0,
         }
     }
 }

@@ -13,9 +13,10 @@ use orchestrator::{
     observation::{DefaultAdmissionPolicy, DefaultModelUpdater, ProcfsScanner},
     persistence::{NoopRepository, SqliteRepository},
     prediction::MarkovPredictor,
-    prefetch::{GreedyPrefetchPlanner, NoopPrefetcher, PosixFadvisePrefetcher, Prefetcher},
+    prefetch::{GreedyPrefetchPlanner, NoopPrefetcher, Pacing, PosixFadvisePrefetcher, Prefetcher},
     replay::{RecordingScanner, open_trace},
 };
+use std::sync::Arc;
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 use tracing::{info, warn};
@@ -147,7 +148,15 @@ fn build_prefetcher(config: &Config, no_prefetch: bool) -> Box<dyn Prefetcher> {
                 .unwrap_or(1),
         };
 
-        Box::new(PosixFadvisePrefetcher::new(concurrency))
+        let prefetcher = PosixFadvisePrefetcher::new(concurrency);
+        match config.system.prefetch_rate_bytes() {
+            0 => Box::new(prefetcher),
+            rate => Box::new(prefetcher.paced(Pacing {
+                rate,
+                window: config.model.cycle,
+                clock: Arc::new(SystemClock),
+            })),
+        }
     }
 }
 
