@@ -6,7 +6,6 @@ use crate::stores::Stores;
 use async_trait::async_trait;
 use futures::stream::{self, StreamExt};
 use nix::fcntl::PosixFadviseAdvice;
-use std::fmt;
 use std::fs::File;
 use std::io;
 use std::path::PathBuf;
@@ -32,7 +31,7 @@ impl Prefetcher for NoopPrefetcher {
 
 /// Prefetches with `posix_fadvise(POSIX_FADV_WILLNEED)`, optionally paced so
 /// that its reads don't slow down an app that starts at the same time.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct PosixFadvisePrefetcher {
     concurrency: usize,
     pacing: Option<Pacing>,
@@ -49,15 +48,6 @@ pub struct Pacing {
     pub window: Duration,
     /// Where time comes from, so tests don't wait.
     pub clock: Arc<dyn Clock>,
-}
-
-impl fmt::Debug for Pacing {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("Pacing")
-            .field("rate", &self.rate)
-            .field("window", &self.window)
-            .finish_non_exhaustive()
-    }
 }
 
 /// What became of one map of a plan.
