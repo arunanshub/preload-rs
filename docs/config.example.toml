@@ -45,6 +45,8 @@ sortstrategy = "block"
 policy_cache_ttl = 300
 # Max number of cached rejection entries. 0 disables caching.
 policy_cache_capacity = 1024
+# Log how much of each app's files is in memory when it starts. Needs Linux 6.5+.
+measure_hit_rate = true
 
 [persistence]
 # Optional path to the state database.

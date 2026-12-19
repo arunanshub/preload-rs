@@ -56,7 +56,8 @@ override earlier ones):
 ## Runtime controls (signals)
 
 - **SIGHUP**: Reload configuration.
-- **SIGUSR1**: Dump current config + state summary to logs.
+- **SIGUSR1**: Dump current config + state summary to logs, including the
+  prefetch hit rate so far.
 - **SIGUSR2**: Save state immediately.
 - **Ctrl-C**: Shut down (and save if `save_on_shutdown = true`).
 
@@ -112,6 +113,13 @@ because the page cache fills almost all free memory.
   disables caching.
 - `policy_cache_capacity`: Max number of cached rejection entries. `0` disables
   caching.
+- `measure_hit_rate`: Measure how much of each app's mapped files is in memory
+  when it starts (default `true`). After each prefetch, preload checks which
+  pages of every known app that is not running are in the page cache. When
+  one of those apps starts, it logs `app started` with `mapped_bytes` and
+  `resident_bytes`; SIGUSR1 logs the totals. It needs Linux 6.5 or newer
+  (`cachestat(2)`) and turns itself off on older kernels. Apps that start for
+  the first time are not counted, since the model knew none of their files.
 
 ### `[persistence]`
 

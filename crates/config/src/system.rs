@@ -35,6 +35,10 @@ pub struct System {
 
     /// Maximum number of cached admission rejections. 0 disables caching.
     pub policy_cache_capacity: usize,
+
+    /// Measure how much of each app's mapped files is in memory when it
+    /// starts. Needs Linux 6.5 or newer; on older kernels it turns itself off.
+    pub measure_hit_rate: bool,
 }
 
 impl Default for System {
@@ -65,6 +69,7 @@ impl Default for System {
             prefetch_concurrency: None,
             policy_cache_ttl: Duration::from_secs(300),
             policy_cache_capacity: 1024,
+            measure_hit_rate: true,
         }
     }
 }

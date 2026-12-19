@@ -5,8 +5,6 @@ use crate::stores::Stores;
 use async_trait::async_trait;
 use futures::stream::{self, StreamExt};
 use nix::fcntl::PosixFadviseAdvice;
-use std::fs::OpenOptions;
-use std::os::unix::fs::OpenOptionsExt;
 use tracing::warn;
 
 #[async_trait]
@@ -36,10 +34,7 @@ impl PosixFadvisePrefetcher {
     }
 
     fn readahead(path: &std::path::Path, offset: i64, length: i64) -> Result<(), std::io::Error> {
-        let file = OpenOptions::new()
-            .read(true)
-            .custom_flags(libc::O_NOCTTY | libc::O_NOATIME)
-            .open(path)?;
+        let file = crate::files::open_quietly(path)?;
         for (chunk_offset, chunk_length) in willneed_chunks(offset, length) {
             nix::fcntl::posix_fadvise(
                 &file,

@@ -1,6 +1,7 @@
 [workspace]
 resolver = "2"
 members = [
+    "crates/cachestat",
     "crates/cli",
     "crates/config",
     "crates/orchestrator",

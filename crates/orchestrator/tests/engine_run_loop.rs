@@ -126,6 +126,7 @@ impl Harness {
             prefetcher: Box::new(NoopPrefetcher),
             repo: Box::new(repo.clone()),
             clock: Box::new(clock.clone()),
+            residency: Box::new(orchestrator::NoopResidencyProbe),
         };
         Self {
             engine: PreloadEngine::new(config, services).await.unwrap(),

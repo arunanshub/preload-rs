@@ -4,6 +4,8 @@ pub mod clock;
 pub mod domain;
 pub mod engine;
 pub mod error;
+mod files;
+pub mod metrics;
 pub mod observation;
 pub mod persistence;
 pub mod prediction;
@@ -25,4 +27,7 @@ pub use prefetch::{
 
 pub use clock::{Clock, SystemClock};
 pub use domain::{Exe, ExeId, ExeKey, MapId, MapKey, MapSegment, MarkovEdge, MarkovState, MemStat};
+pub use metrics::{
+    CachestatProbe, HitRateTotals, HitRateTracker, LaunchHit, NoopResidencyProbe, ResidencyProbe,
+};
 pub use stores::{PruneReport, Stores};

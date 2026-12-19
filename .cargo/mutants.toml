@@ -30,7 +30,7 @@ exclude_re = [
     "<impl Prefetcher for NoopPrefetcher>::execute",
     # O_NOCTTY and O_NOATIME share no bits, so `^` equals `|`. Dropping them
     # changes only access times, which no test can observe.
-    "replace \\| with [&^] in PosixFadvisePrefetcher::readahead",
+    "replace \\| with [&^] in open_quietly",
     # A dwell time of exactly 0 always comes with transition probabilities of
     # 0, so `&&` scores the same as `||` here.
     "replace \\|\\| with && in MarkovPredictor::p_needed",

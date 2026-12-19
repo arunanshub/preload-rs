@@ -1,0 +1,17 @@
+[package]
+name = "cachestat"
+version = "0.1.0"
+edition = "2024"
+license.workspace = true
+publish = false
+description = "Safe wrapper for the Linux cachestat(2) system call"
+
+[dependencies]
+libc.workspace = true
+
+[dev-dependencies]
+nix.workspace = true
+tempfile.workspace = true
+
+[lints]
+workspace = true
