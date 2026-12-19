@@ -53,6 +53,12 @@ the daemon run, time a Chromium launch.
 | stock | 66 MiB | 817 ms (−16%) |
 | B1 + B2 patched (`patches/chunked-fadvise-and-kb-units.patch`) | 375 MiB of 409 | **578 ms (−40%)** |
 
+The whole fix stack (PRs #305–#312) was then checked with the default config,
+changing only `cycle = 2` (`e2e/defaults.toml`, `e2e/launch_defaults.sh`), on a
+new VM, so absolute times differ from the table above. Chromium's launch went
+from 655 ms with no daemon to 426 ms with the stack (−35%, medians of 7), and no
+prefetch failures were logged.
+
 ### 3. What an app's startup I/O looks like (`io/strace_anatomy.py`, `io/touched.sh`)
 
 Each launch starts cold and is measured with the disk read count (`pgpgin`) plus
@@ -204,6 +210,7 @@ gcc -O2 -o cachestat cachestat.c   # likewise fadvise, fadvise_chunked, fadvise_
 ./touched.sh        # needs out/<app>.anatomy.json from the strace step in strace_anatomy.py's header
 ./timing.sh; ./realpf.sh out/chrome.maps "<cmd>"; ./interference2.sh; ./exectrig.sh
 cd ../e2e && ./run.sh && ./launch.sh none
+./launch_defaults.sh none; ./launch_defaults.sh <path-to-preload-binary>
 ```
 
 Everything needs root, and drops the page cache.
