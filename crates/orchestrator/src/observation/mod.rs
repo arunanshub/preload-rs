@@ -3,6 +3,7 @@
 mod admission;
 mod event;
 mod model_updater;
+mod pagemap;
 mod procfs_scanner;
 
 pub use admission::{
@@ -11,7 +12,7 @@ pub use admission::{
 };
 pub use event::{Observation, ObservationEvent, ScanWarning};
 pub use model_updater::{DefaultModelUpdater, ModelDelta, ModelUpdater};
-pub use procfs_scanner::ProcfsScanner;
+pub use procfs_scanner::{PAGES_PER_SCAN, ProcfsScanner};
 
 use crate::error::Error;
 

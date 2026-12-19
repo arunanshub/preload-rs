@@ -56,14 +56,15 @@ async fn main() -> anyhow::Result<()> {
 
     let reload_bundle = build_reload_bundle(config.clone(), cli.no_prefetch);
 
+    let scanner = ProcfsScanner::new().sample_touched(config.system.touched_scan_cycles);
     let services = Services {
         scanner: match &cli.record {
             Some(path) => {
                 let trace = open_trace(path)
                     .with_context(|| format!("cannot record to {}", path.display()))?;
-                Box::new(RecordingScanner::new(ProcfsScanner, trace))
+                Box::new(RecordingScanner::new(scanner, trace))
             }
-            None => Box::new(ProcfsScanner),
+            None => Box::new(scanner),
         },
         admission: reload_bundle.admission,
         updater: reload_bundle.updater,

@@ -2,6 +2,7 @@
 
 use nix::fcntl::{PosixFadviseAdvice, posix_fadvise};
 use orchestrator::clock::Clock;
+use orchestrator::domain::{TOUCH_BLOCK, TouchedBlocks};
 use orchestrator::prefetch::Pacing;
 use orchestrator::{MapSegment, PosixFadvisePrefetcher, PrefetchPlan, Prefetcher, Stores};
 use std::fs::File;
@@ -69,6 +70,84 @@ async fn prefetcher_reads_a_map_spanning_many_readahead_chunks() {
         cached, pages,
         "every page of the map should be read into the cache"
     );
+}
+
+// Reading the parts of a map that apps never touch costs disk time and
+// evicts other cached data for nothing. Paced or not, a prefetch must read
+// the touched blocks and leave the rest of the file alone.
+#[tokio::test]
+async fn a_prefetch_reads_only_the_blocks_apps_touched() {
+    let dir = tempdir_on_disk();
+    let page = procfs::page_size();
+    for paced_run in [false, true] {
+        let path = uncached_file(dir.path(), &format!("app-{paced_run}"), 4 * MIB);
+        // A map of the file's middle 2 MiB, of which apps touched blocks 0-1
+        // and 20-23.
+        let mut map = MapSegment::new(&path, MIB, 2 * MIB, 0);
+        map.touched = TouchedBlocks::from_runs(&[(0, 2), (20, 4)], map.length);
+        let mut stores = Stores::default();
+        let plan = PrefetchPlan {
+            maps: vec![stores.ensure_map(map)],
+            total_bytes: 6 * TOUCH_BLOCK,
+            budget_bytes: u64::MAX,
+        };
+        let clock = ManualClock::new();
+        let prefetcher = if paced_run {
+            paced(1, 2, Duration::from_secs(60), &clock)
+        } else {
+            PosixFadvisePrefetcher::new(1)
+        };
+
+        let report = prefetcher.execute(&plan, &stores).await;
+
+        assert_eq!(
+            (report.num_maps, report.deferred),
+            (1, 0),
+            "paced: {paced_run}"
+        );
+        let file = File::open(&path).unwrap();
+        let cached =
+            |offset: u64, length: u64| cachestat::cachestat(&file, offset, length).unwrap().cache;
+        let touched = [
+            (MIB, 2 * TOUCH_BLOCK),
+            (MIB + 20 * TOUCH_BLOCK, 4 * TOUCH_BLOCK),
+        ];
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while touched
+            .iter()
+            .any(|&(offset, length)| cached(offset, length) < length / page)
+            && Instant::now() < deadline
+        {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        for (offset, length) in touched {
+            assert_eq!(
+                cached(offset, length),
+                length / page,
+                "the touched blocks at {offset} should be read (paced: {paced_run})"
+            );
+        }
+        for (offset, length) in [
+            (0, MIB),
+            (MIB + 2 * TOUCH_BLOCK, 18 * TOUCH_BLOCK),
+            (MIB + 24 * TOUCH_BLOCK, 8 * TOUCH_BLOCK),
+            (3 * MIB, MIB),
+        ] {
+            assert_eq!(
+                cached(offset, length),
+                0,
+                "nothing at {offset} should be read (paced: {paced_run})"
+            );
+        }
+        if paced_run {
+            // At 2 MiB/s the second range starts once the first 128 KiB are
+            // paid for, not the 2 MiB of the whole map.
+            assert_eq!(
+                clock.elapsed(),
+                Duration::from_millis(62) + Duration::from_micros(500)
+            );
+        }
+    }
 }
 
 /// A clock that moves only when the prefetcher sleeps.

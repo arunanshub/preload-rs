@@ -1,7 +1,7 @@
 #![forbid(unsafe_code)]
 
 use orchestrator::StateRepository;
-use orchestrator::domain::MapKey;
+use orchestrator::domain::{MapKey, TOUCH_BLOCK, TouchedBlocks};
 use orchestrator::persistence::{
     ExeMapRecord, ExeRecord, MapRecord, MarkovRecord, SNAPSHOT_SCHEMA_VERSION, SnapshotMeta,
     SqliteRepository, StateSnapshot, StoresSnapshot,
@@ -10,6 +10,9 @@ use std::path::PathBuf;
 use std::time::{Duration, UNIX_EPOCH};
 use tempfile::tempdir;
 
+// Everything the model learned must survive a restart, including which parts
+// of each map apps touched: losing those would make preload read whole maps
+// again until it has sampled every app anew.
 #[tokio::test]
 async fn sqlite_roundtrip_snapshot() {
     let dir = tempdir().unwrap();
@@ -29,12 +32,22 @@ async fn sqlite_roundtrip_snapshot() {
                 total_running_time: 42,
                 last_seen_time: Some(9),
             }],
-            maps: vec![MapRecord {
-                path: PathBuf::from("/usr/lib/libfoo.so"),
-                offset: 0,
-                length: 4096,
-                update_time: 10,
-            }],
+            maps: vec![
+                MapRecord {
+                    path: PathBuf::from("/usr/lib/libfoo.so"),
+                    offset: 0,
+                    length: 4096,
+                    update_time: 10,
+                    touched: None,
+                },
+                MapRecord {
+                    path: PathBuf::from("/usr/lib/libbar.so"),
+                    offset: 8192,
+                    length: 100 * TOUCH_BLOCK,
+                    update_time: 7,
+                    touched: TouchedBlocks::from_runs(&[(0, 2), (70, 30)], 100 * TOUCH_BLOCK),
+                },
+            ],
             exe_maps: vec![ExeMapRecord {
                 exe_path: PathBuf::from("/usr/bin/app"),
                 map_key: MapKey::new(PathBuf::from("/usr/lib/libfoo.so"), 0, 4096),
@@ -55,12 +68,67 @@ async fn sqlite_roundtrip_snapshot() {
     let loaded = repo.load().await.unwrap();
 
     assert_eq!(loaded.state.exes.len(), 1);
-    assert_eq!(loaded.state.maps.len(), 1);
+    let maps = |snapshot: &StoresSnapshot| {
+        let mut maps: Vec<_> = snapshot
+            .state
+            .maps
+            .iter()
+            .map(|map| {
+                let touched = map.touched.clone();
+                (
+                    map.path.clone(),
+                    map.offset,
+                    map.length,
+                    map.update_time,
+                    touched,
+                )
+            })
+            .collect();
+        maps.sort_by(|a, b| a.0.cmp(&b.0));
+        maps
+    };
+    assert_eq!(maps(&loaded), maps(&snapshot), "maps should load as saved");
     assert_eq!(loaded.state.exe_maps.len(), 1);
     assert_eq!(loaded.state.markov_edges.len(), 1);
     assert_eq!(loaded.state.model_time, 10);
     assert_eq!(loaded.state.last_accounting_time, 5);
     assert_eq!(loaded.meta.created_at, snapshot.meta.created_at);
+}
+
+// A database written by a version without touched blocks must still load,
+// with every map not yet sampled, so it is prefetched whole as before.
+#[tokio::test]
+async fn a_database_from_before_touched_blocks_loads_with_none_known() {
+    let dir = tempdir().unwrap();
+    let db_path = dir.path().join("state.db");
+    {
+        let options = sqlx::sqlite::SqliteConnectOptions::new()
+            .filename(&db_path)
+            .create_if_missing(true);
+        let pool = sqlx::SqlitePool::connect_with(options).await.unwrap();
+        sqlx::raw_sql(include_str!("../migrations/20260131000000_init.sql"))
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::raw_sql(
+            "INSERT INTO maps (path, offset, length, update_time) \
+             VALUES ('/usr/lib/libfoo.so', 0, 4096, 3)",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        pool.close().await;
+    }
+
+    let repo = SqliteRepository::new(db_path).await.unwrap();
+    let loaded = repo.load().await.unwrap();
+
+    let map = &loaded.state.maps[0];
+    assert_eq!(
+        (&map.path, map.offset, map.length, map.update_time),
+        (&PathBuf::from("/usr/lib/libfoo.so"), 0, 4096, 3)
+    );
+    assert_eq!(map.touched, None, "an old map has no touched blocks yet");
 }
 
 /// The permission bits of `path` in octal, as `ls -l` and `chmod` show them.

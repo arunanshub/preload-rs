@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 
+use crate::domain::TouchedBlocks;
 use crate::error::Error;
 use crate::persistence::{
     ExeMapRecord, ExeRecord, MapRecord, MarkovRecord, SNAPSHOT_SCHEMA_VERSION, SnapshotMeta,
@@ -137,12 +138,14 @@ impl SqliteRepository {
             let offset = map.offset as i64;
             let length = map.length as i64;
             let update_time = map.update_time as i64;
+            let touched = map.touched.as_ref().map(TouchedBlocks::to_bytes);
             sqlx::query!(
-                "INSERT INTO maps (path, offset, length, update_time) VALUES (?, ?, ?, ?)",
+                "INSERT INTO maps (path, offset, length, update_time, touched) VALUES (?, ?, ?, ?, ?)",
                 path,
                 offset,
                 length,
-                update_time
+                update_time,
+                touched
             )
             .execute(&mut *tx)
             .await?;
@@ -245,17 +248,23 @@ impl SqliteRepository {
         }
 
         let rows = sqlx::query!(
-            "SELECT path as \"path!\", offset as \"offset!\", length as \"length!\", update_time as \"update_time!\" \
-             FROM maps"
+            "SELECT path as \"path!\", offset as \"offset!\", length as \"length!\", update_time as \"update_time!\", \
+             touched FROM maps"
         )
             .fetch_all(&self.pool)
             .await?;
         for row in rows {
+            let length = row.length as u64;
             state.maps.push(MapRecord {
                 path: PathBuf::from(row.path),
                 offset: row.offset as u64,
-                length: row.length as u64,
+                length,
                 update_time: row.update_time as u64,
+                // A blob that doesn't fit the map is ignored: the map is then
+                // prefetched whole until it is sampled again.
+                touched: row
+                    .touched
+                    .and_then(|bytes| TouchedBlocks::from_bytes(&bytes, length)),
             });
         }
 

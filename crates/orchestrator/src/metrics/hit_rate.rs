@@ -8,14 +8,15 @@ use std::io;
 use std::path::Path;
 use tracing::warn;
 
-/// A map and the byte range of its file.
-type MapRange = (MapId, (u64, u64));
+/// A map and the byte ranges of its file that an app needs from it.
+type MapRanges = (MapId, Vec<(u64, u64)>);
 
 /// How much of an app's mapped files was in the page cache when it started.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LaunchHit {
     pub exe: ExeKey,
-    /// Bytes of the maps the model knew for this app before it started.
+    /// Bytes the app needs from the maps the model knew for it before it
+    /// started: the parts it was seen to touch, or whole maps not yet sampled.
     pub mapped_bytes: u64,
     /// The part of `mapped_bytes` that was in the page cache.
     pub resident_bytes: u64,
@@ -56,7 +57,7 @@ impl HitRateTracker {
         }
 
         // Group the maps by file, so each file is opened once.
-        let mut by_path: HashMap<&Path, Vec<MapRange>> = HashMap::new();
+        let mut by_path: HashMap<&Path, Vec<MapRanges>> = HashMap::new();
         for (exe_id, exe) in stores.exes.iter() {
             if exe.running {
                 continue;
@@ -65,18 +66,24 @@ impl HitRateTracker {
                 if let Some(map) = stores.maps.get(map_id) {
                     let maps = by_path.entry(map.path.as_path()).or_default();
                     if !maps.iter().any(|(id, _)| *id == map_id) {
-                        maps.push((map_id, (map.offset, map.length)));
+                        maps.push((map_id, map.needed_ranges()));
                     }
                 }
             }
         }
 
         for (path, maps) in by_path {
-            let ranges: Vec<(u64, u64)> = maps.iter().map(|(_, range)| *range).collect();
+            let ranges: Vec<(u64, u64)> = maps
+                .iter()
+                .flat_map(|(_, ranges)| ranges.iter().copied())
+                .collect();
             match probe.resident_bytes(path, &ranges) {
                 Ok(resident) => {
-                    let ids = maps.iter().map(|(id, _)| *id);
-                    self.sample.extend(ids.zip(resident));
+                    let mut resident = resident.into_iter();
+                    for (id, ranges) in &maps {
+                        let bytes = resident.by_ref().take(ranges.len()).sum();
+                        self.sample.insert(*id, bytes);
+                    }
                 }
                 Err(err) if err.kind() == io::ErrorKind::Unsupported => {
                     warn!(%err, "not measuring the prefetch hit rate");
@@ -106,7 +113,7 @@ impl HitRateTracker {
                     (self.sample.get(&map_id), stores.maps.get(map_id))
                 {
                     sampled = true;
-                    mapped_bytes = mapped_bytes.saturating_add(map.length);
+                    mapped_bytes = mapped_bytes.saturating_add(map.needed_bytes());
                     resident_bytes = resident_bytes.saturating_add(*resident);
                 }
             }

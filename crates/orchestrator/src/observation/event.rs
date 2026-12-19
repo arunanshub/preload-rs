@@ -1,6 +1,6 @@
 #![forbid(unsafe_code)]
 
-use crate::domain::{MapSegment, MemStat};
+use crate::domain::{MapKey, MapSegment, MemStat, TouchedBlocks};
 use std::path::PathBuf;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -16,6 +16,12 @@ pub enum ObservationEvent {
     MapSeen {
         exe_path: PathBuf,
         map: MapSegment,
+    },
+    /// The blocks of `map` that a process of the exe had touched when the
+    /// scanner sampled it. Comes after the `MapSeen` of the same map.
+    MapTouched {
+        map: MapKey,
+        blocks: TouchedBlocks,
     },
     MemStat {
         mem: MemStat,

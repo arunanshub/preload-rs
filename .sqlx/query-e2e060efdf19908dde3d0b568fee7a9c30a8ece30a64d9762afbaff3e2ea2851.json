@@ -1,0 +1,74 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT path as \"path!\", offset as \"offset!\", length as \"length!\", update_time as \"update_time!\", touched FROM maps",
+  "describe": {
+    "columns": [
+      {
+        "name": "path!",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "maps",
+            "name": "path"
+          }
+        }
+      },
+      {
+        "name": "offset!",
+        "ordinal": 1,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "maps",
+            "name": "offset"
+          }
+        }
+      },
+      {
+        "name": "length!",
+        "ordinal": 2,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "maps",
+            "name": "length"
+          }
+        }
+      },
+      {
+        "name": "update_time!",
+        "ordinal": 3,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "maps",
+            "name": "update_time"
+          }
+        }
+      },
+      {
+        "name": "touched",
+        "ordinal": 4,
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "maps",
+            "name": "touched"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      true
+    ]
+  },
+  "hash": "e2e060efdf19908dde3d0b568fee7a9c30a8ece30a64d9762afbaff3e2ea2851"
+}

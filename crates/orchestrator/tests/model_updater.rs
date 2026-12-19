@@ -3,7 +3,7 @@
 use config::Config;
 use orchestrator::{
     ModelDelta, ModelUpdater,
-    domain::{ExeKey, MapSegment},
+    domain::{ExeKey, MapKey, MapSegment, TouchedBlocks},
     observation::{DefaultAdmissionPolicy, DefaultModelUpdater, ObservationEvent},
     stores::Stores,
 };
@@ -52,6 +52,91 @@ fn admits_exe_and_maps() {
     assert_eq!(delta.partial_exes, delta.new_exes, "a map was left out");
     assert_eq!(stores.exes.iter().count(), 1);
     assert_eq!(stores.maps.iter().count(), 1);
+}
+
+// Each sample sees what an app touched since it started, and different
+// processes of an app touch different parts. preload must keep every block
+// any sample saw, or it would prefetch less than the app needs; and it must
+// learn nothing about maps it doesn't track.
+#[test]
+fn touched_blocks_from_every_sample_add_up_for_tracked_maps_only() {
+    let config = Config::default();
+    let policy = DefaultAdmissionPolicy::new(&config);
+    let mut updater = DefaultModelUpdater::new(&config);
+    let mut stores = Stores::default();
+    let exe = PathBuf::from("/usr/bin/app");
+    let lib = MapSegment::new("/usr/lib/libfoo.so", 0, config.model.minsize, 0);
+    let blocks = |runs: &[(u64, u64)]| TouchedBlocks::from_runs(runs, lib.length).unwrap();
+    let sample = |time, touched: Vec<ObservationEvent>| {
+        let mut events = vec![
+            ObservationEvent::ObsBegin {
+                time,
+                scan_id: time,
+            },
+            ObservationEvent::ExeSeen {
+                path: exe.clone(),
+                pid: 1,
+            },
+            ObservationEvent::MapSeen {
+                exe_path: exe.clone(),
+                map: lib.clone(),
+            },
+        ];
+        events.extend(touched);
+        events.push(ObservationEvent::ObsEnd {
+            time,
+            scan_id: time,
+            warnings: Vec::new(),
+        });
+        events
+    };
+    let touched = |key: MapKey, runs: &[(u64, u64)]| ObservationEvent::MapTouched {
+        map: key,
+        blocks: blocks(runs),
+    };
+
+    updater
+        .apply(&mut stores, &sample(0, vec![]), &policy)
+        .unwrap();
+    let lib_id = stores.maps.id_by_key(&lib.key()).unwrap();
+    assert_eq!(
+        stores.maps.get(lib_id).unwrap().touched,
+        None,
+        "a map no sample has covered is unknown, not untouched"
+    );
+
+    let untracked = MapKey::new("/tmp/scratch.so", 0, 4096);
+    updater
+        .apply(
+            &mut stores,
+            &sample(
+                20,
+                vec![
+                    touched(lib.key(), &[(0, 2)]),
+                    touched(untracked.clone(), &[(0, 1)]),
+                ],
+            ),
+            &policy,
+        )
+        .unwrap();
+    updater
+        .apply(
+            &mut stores,
+            &sample(40, vec![touched(lib.key(), &[(1, 1), (5, 1)])]),
+            &policy,
+        )
+        .unwrap();
+
+    assert_eq!(
+        stores.maps.get(lib_id).unwrap().touched,
+        Some(blocks(&[(0, 2), (5, 1)])),
+        "every block seen in either sample should be kept"
+    );
+    assert_eq!(
+        stores.maps.id_by_key(&untracked),
+        None,
+        "touched blocks must not add a map"
+    );
 }
 
 const HOUR: u64 = 3600;

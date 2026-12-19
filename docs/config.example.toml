@@ -50,6 +50,9 @@ policy_cache_ttl = 300
 policy_cache_capacity = 1024
 # Log how much of each app's files is in memory when it starts. Needs Linux 6.5+.
 measure_hit_rate = true
+# Check which parts of their files running apps touched every this many cycles,
+# and prefetch only those. 0 stops checking.
+touched_scan_cycles = 15
 
 [persistence]
 # Optional path to the state database.

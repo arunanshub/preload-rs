@@ -2,7 +2,7 @@
 
 use config::Config;
 use orchestrator::clock::SystemClock;
-use orchestrator::domain::{ExeKey, MapSegment, MemStat};
+use orchestrator::domain::{ExeKey, MapSegment, MemStat, TOUCH_BLOCK, TouchedBlocks};
 use orchestrator::observation::{
     DefaultAdmissionPolicy, DefaultModelUpdater, Observation, ObservationEvent, Scanner,
 };
@@ -109,6 +109,54 @@ fn a_launch_is_scored_by_what_was_resident_before_it() {
             mapped_bytes: 12288,
             resident_bytes: 8192,
         }
+    );
+}
+
+// An app needs only the parts of a map it touches. Scoring a launch on the
+// whole map would count bytes the app never reads, and a prefetch of exactly
+// the touched blocks could never score 100%.
+#[test]
+fn a_launch_is_scored_on_the_blocks_the_app_touched() {
+    const MIB: u64 = 1 << 20;
+    let mut stores = Stores::default();
+    // Two apps map different parts of one file: the browser the first MiB,
+    // of which it touched three blocks, and the helper the second MiB, which
+    // has not been sampled.
+    let browser = stores.ensure_exe(ExeKey::new("/opt/browser"));
+    let helper = stores.ensure_exe(ExeKey::new("/opt/helper"));
+    let mut first = MapSegment::new("/opt/libweb.so", 0, MIB, 0);
+    first.touched = TouchedBlocks::from_runs(&[(0, 2), (10, 1)], MIB);
+    let first = stores.ensure_map(first);
+    let second = stores.ensure_map(MapSegment::new("/opt/libweb.so", MIB, MIB, 0));
+    stores.attach_map(browser, first);
+    stores.attach_map(helper, second);
+    let probe = FakeProbe::default().resident("/opt/libweb.so", 50);
+    let calls = probe.calls.clone();
+    let mut tracker = HitRateTracker::default();
+
+    tracker.sample(&stores, &probe);
+    set_running(&mut stores, "/opt/browser");
+    let hits = tracker.score(&stores, &[ExeKey::new("/opt/browser")]);
+
+    let mut asked = calls.lock().unwrap()[0].1.clone();
+    asked.sort();
+    assert_eq!(
+        asked,
+        vec![
+            (0, 2 * TOUCH_BLOCK),
+            (10 * TOUCH_BLOCK, TOUCH_BLOCK),
+            (MIB, MIB)
+        ],
+        "the probe should be asked about the touched blocks, and the whole unsampled map"
+    );
+    assert_eq!(
+        hits,
+        vec![LaunchHit {
+            exe: ExeKey::new("/opt/browser"),
+            mapped_bytes: 3 * TOUCH_BLOCK,
+            resident_bytes: 3 * TOUCH_BLOCK / 2,
+        }],
+        "the browser's launch counts its three touched blocks, not the helper's map"
     );
 }
 
