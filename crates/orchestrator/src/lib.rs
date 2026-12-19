@@ -10,6 +10,7 @@ pub mod observation;
 pub mod persistence;
 pub mod prediction;
 pub mod prefetch;
+pub mod replay;
 pub mod stores;
 
 pub use engine::{ControlEvent, PreloadEngine, ReloadBundle, Services, TickReport};

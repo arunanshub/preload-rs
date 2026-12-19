@@ -36,6 +36,9 @@ The orchestrator exposes:
 - `PreloadEngine::tick()` — run one full cycle, no sleeping.
 - `PreloadEngine::run_until(cancel, control_rx)` — continuous loop with sleep
   pacing, autosave, and control events.
+- `replay::replay(config, trace)` — run the real admission, model, predictor
+  and planner over a recorded trace, with `SimulatedCache` standing in for
+  the prefetcher and the page cache, and return the hit rate.
 
 ### Runtime control (signals)
 

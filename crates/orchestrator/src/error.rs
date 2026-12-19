@@ -30,4 +30,11 @@ pub enum Error {
 
     #[error("missing map: {0:?}")]
     MapMissing(PathBuf),
+
+    #[error("invalid trace: {0}")]
+    Trace(String),
+
+    /// A replayed trace has no more scans.
+    #[error("the trace has ended")]
+    TraceEnded,
 }

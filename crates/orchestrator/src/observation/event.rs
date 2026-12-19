@@ -3,7 +3,7 @@
 use crate::domain::{MapSegment, MemStat};
 use std::path::PathBuf;
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum ObservationEvent {
     ObsBegin {
         time: u64,
@@ -29,7 +29,7 @@ pub enum ObservationEvent {
 
 pub type Observation = Vec<ObservationEvent>;
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum ScanWarning {
     MapScanFailed { pid: u32, reason: String },
 }

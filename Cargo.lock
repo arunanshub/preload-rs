@@ -1327,6 +1327,7 @@ dependencies = [
  "proptest",
  "rkyv",
  "serde",
+ "serde_json",
  "slotmap",
  "sqlx",
  "tempfile",
