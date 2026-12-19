@@ -1,11 +1,22 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT path as \"path!\", total_running_time as \"total_running_time!\", last_seen_time, running as \"running!: bool\", launches_by_hour FROM exes",
+  "query": "SELECT id, path as \"path!\", total_running_time as \"total_running_time!\", last_seen_time, running as \"running!: bool\", launches_by_hour FROM exes",
   "describe": {
     "columns": [
       {
-        "name": "path!",
+        "name": "id",
         "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "exes",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "name": "path!",
+        "ordinal": 1,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -16,7 +27,7 @@
       },
       {
         "name": "total_running_time!",
-        "ordinal": 1,
+        "ordinal": 2,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -27,7 +38,7 @@
       },
       {
         "name": "last_seen_time",
-        "ordinal": 2,
+        "ordinal": 3,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -38,7 +49,7 @@
       },
       {
         "name": "running!: bool",
-        "ordinal": 3,
+        "ordinal": 4,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -49,7 +60,7 @@
       },
       {
         "name": "launches_by_hour",
-        "ordinal": 4,
+        "ordinal": 5,
         "type_info": "Blob",
         "origin": {
           "Table": {
@@ -63,6 +74,7 @@
       "Right": 0
     },
     "nullable": [
+      true,
       false,
       false,
       true,
@@ -70,5 +82,5 @@
       true
     ]
   },
-  "hash": "e4728ea9eeb87d4a8ad7ddaf5414326030b25ab49d559756aa2b12c6ef942b16"
+  "hash": "770152a34a8a0cbd0be59086521d32fd5298cc891130553b6b92b4fcb73afd6d"
 }

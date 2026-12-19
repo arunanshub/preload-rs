@@ -98,6 +98,59 @@ impl MarkovEdge {
         }
     }
 
+    /// The length of [`to_bytes`](Self::to_bytes).
+    pub const ENCODED_LEN: usize = 1 + 8 + 4 * 8 + 4 * 4 + 16 * 4 + 8;
+
+    /// Append the edge to `out` in a fixed layout of little-endian fields:
+    /// state, last change time, the time each state was last left, time to
+    /// leave each state, transition probabilities by row, both-running time.
+    pub fn to_bytes(&self, out: &mut Vec<u8>) {
+        out.push(self.state as u8);
+        out.extend_from_slice(&self.last_change_time.to_le_bytes());
+        for time in self.state_last_left {
+            out.extend_from_slice(&time.to_le_bytes());
+        }
+        for time in self.time_to_leave {
+            out.extend_from_slice(&time.to_le_bytes());
+        }
+        for p in self.transition_prob.iter().flatten() {
+            out.extend_from_slice(&p.to_le_bytes());
+        }
+        out.extend_from_slice(&self.both_running_time.to_le_bytes());
+    }
+
+    /// The edge [`to_bytes`](Self::to_bytes) wrote, or `None` if `bytes` has
+    /// another length or names no state.
+    pub fn from_bytes(bytes: &[u8]) -> Option<Self> {
+        if bytes.len() != Self::ENCODED_LEN {
+            return None;
+        }
+        let mut reader = LeReader(bytes);
+        let state = MarkovState::from_index(usize::from(reader.take::<1>()?[0]))?;
+        let last_change_time = reader.u64()?;
+        let mut state_last_left = [0; 4];
+        for time in &mut state_last_left {
+            *time = reader.u64()?;
+        }
+        let mut time_to_leave = [0.0; 4];
+        for time in &mut time_to_leave {
+            *time = reader.f32()?;
+        }
+        let mut transition_prob = [[0.0; 4]; 4];
+        for p in transition_prob.iter_mut().flatten() {
+            *p = reader.f32()?;
+        }
+        let both_running_time = reader.u64()?;
+        Some(Self {
+            state,
+            last_change_time,
+            state_last_left,
+            time_to_leave,
+            transition_prob,
+            both_running_time,
+        })
+    }
+
     /// Update the edge state and statistics when a transition occurs.
     pub fn update_state(&mut self, new_state: MarkovState, now: u64, decay: f32) {
         if new_state == self.state {
@@ -131,6 +184,25 @@ impl MarkovEdge {
         self.state_last_left[old_ix] = now;
         self.last_change_time = now;
         self.state = new_state;
+    }
+}
+
+/// Reads little-endian values from the front of a byte slice.
+struct LeReader<'a>(&'a [u8]);
+
+impl LeReader<'_> {
+    fn take<const N: usize>(&mut self) -> Option<[u8; N]> {
+        let (head, rest) = self.0.split_first_chunk::<N>()?;
+        self.0 = rest;
+        Some(*head)
+    }
+
+    fn u64(&mut self) -> Option<u64> {
+        self.take().map(u64::from_le_bytes)
+    }
+
+    fn f32(&mut self) -> Option<f32> {
+        self.take().map(f32::from_le_bytes)
     }
 }
 

@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO exe_edges (exe_id, edges) VALUES (?, ?)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "e9bb5e49bde023a385dc8ae50049048d8d021f625c0ab6db2aa33251fd0347da"
+}
