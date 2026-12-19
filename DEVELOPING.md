@@ -154,5 +154,5 @@ cargo-mutants.
 
 ## Design references
 
-- `docs/ADR.md` contains the architectural decisions.
+- `docs/adr/` holds the architecture decision records: why preload-rs works the way it does. A pull request that changes behaviour adds or updates one.
 - `docs/preload-thesis.pdf` is the original 2006 description.
