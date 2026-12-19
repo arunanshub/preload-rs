@@ -1,6 +1,6 @@
 #![forbid(unsafe_code)]
 
-use crate::domain::{MarkovState, TouchedBlocks};
+use crate::domain::{HOURS_PER_WEEK, HourCounts, MarkovState, TouchedBlocks};
 use crate::error::Error;
 use crate::persistence::{
     ExeMapRecord, ExeRecord, MapRecord, MarkovRecord, SNAPSHOT_SCHEMA_VERSION, SnapshotMeta,
@@ -39,6 +39,7 @@ impl StateRepository for NoopRepository {
             state: StateSnapshot {
                 model_time: 0,
                 last_accounting_time: 0,
+                scans_by_hour: HourCounts::default(),
                 exes: Vec::new(),
                 maps: Vec::new(),
                 exe_maps: Vec::new(),
@@ -107,14 +108,16 @@ impl SqliteRepository {
         let schema_version = meta.schema_version as i64;
         let model_time = snapshot.state.model_time as i64;
         let last_accounting_time = snapshot.state.last_accounting_time as i64;
+        let scans_by_hour = hour_counts_to_blob(&snapshot.state.scans_by_hour)?;
         sqlx::query!(
-            "INSERT INTO state (id, schema_version, app_version, created_at, model_time, last_accounting_time) \
-             VALUES (1, ?, ?, ?, ?, ?)",
+            "INSERT INTO state (id, schema_version, app_version, created_at, model_time, last_accounting_time, \
+             scans_by_hour) VALUES (1, ?, ?, ?, ?, ?, ?)",
             schema_version,
             app_version,
             created_at,
             model_time,
-            last_accounting_time
+            last_accounting_time,
+            scans_by_hour
         )
         .execute(&mut *tx)
         .await?;
@@ -123,13 +126,15 @@ impl SqliteRepository {
             let path = exe.path.to_string_lossy().to_string();
             let total_running_time = exe.total_running_time as i64;
             let last_seen_time = exe.last_seen_time.map(|v| v as i64);
+            let launches_by_hour = hour_counts_to_blob(&exe.launches_by_hour)?;
             sqlx::query!(
-                "INSERT INTO exes (path, total_running_time, last_seen_time, running) \
-                 VALUES (?, ?, ?, ?)",
+                "INSERT INTO exes (path, total_running_time, last_seen_time, running, launches_by_hour) \
+                 VALUES (?, ?, ?, ?, ?)",
                 path,
                 total_running_time,
                 last_seen_time,
-                exe.running
+                exe.running,
+                launches_by_hour
             )
             .execute(&mut *tx)
             .await?;
@@ -222,6 +227,7 @@ impl SqliteRepository {
         let mut state = StateSnapshot {
             model_time: 0,
             last_accounting_time: 0,
+            scans_by_hour: HourCounts::default(),
             exes: Vec::new(),
             maps: Vec::new(),
             exe_maps: Vec::new(),
@@ -230,8 +236,8 @@ impl SqliteRepository {
 
         let row = sqlx::query!(
             "SELECT schema_version as \"schema_version!\", app_version, created_at, \
-             model_time as \"model_time!\", last_accounting_time as \"last_accounting_time!\" \
-             FROM state WHERE id = 1"
+             model_time as \"model_time!\", last_accounting_time as \"last_accounting_time!\", \
+             scans_by_hour FROM state WHERE id = 1"
         )
         .fetch_optional(&self.pool)
         .await?;
@@ -246,11 +252,12 @@ impl SqliteRepository {
                 .map(|secs| SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(secs));
             state.model_time = row.model_time as u64;
             state.last_accounting_time = row.last_accounting_time as u64;
+            state.scans_by_hour = hour_counts_from_blob(row.scans_by_hour);
         }
 
         let rows = sqlx::query!(
             "SELECT path as \"path!\", total_running_time as \"total_running_time!\", last_seen_time, \
-             running as \"running!: bool\" FROM exes"
+             running as \"running!: bool\", launches_by_hour FROM exes"
         )
             .fetch_all(&self.pool)
             .await?;
@@ -260,6 +267,7 @@ impl SqliteRepository {
                 total_running_time: row.total_running_time as u64,
                 last_seen_time: row.last_seen_time.map(|v| v as u64),
                 running: row.running,
+                launches_by_hour: hour_counts_from_blob(row.launches_by_hour),
             });
         }
 
@@ -348,6 +356,26 @@ impl StateRepository for SqliteRepository {
     async fn save(&self, snapshot: &StoresSnapshot) -> Result<(), Error> {
         self.save_snapshot(snapshot).await
     }
+}
+
+/// Counts that are all zero are saved as NULL, which takes no space.
+fn hour_counts_to_blob(counts: &HourCounts) -> Result<Option<Vec<u8>>, Error> {
+    if counts.is_empty() {
+        return Ok(None);
+    }
+    rkyv::to_bytes::<rkyv::rancor::Error>(counts.as_array())
+        .map(|bytes| Some(bytes.into()))
+        .map_err(|err| Error::RkyvSerialize(err.to_string()))
+}
+
+/// A blob that doesn't decode loads as no counts: the hours are then learned
+/// again, which costs less than refusing the whole state.
+fn hour_counts_from_blob(blob: Option<Vec<u8>>) -> HourCounts {
+    blob.and_then(|bytes| {
+        rkyv::from_bytes::<[f32; HOURS_PER_WEEK], rkyv::rancor::Error>(&bytes).ok()
+    })
+    .map(HourCounts::from_array)
+    .unwrap_or_default()
 }
 
 /// Make the database at `path` readable and writable only by its owner,

@@ -366,6 +366,7 @@ impl PreloadEngine {
                 total_running_time: exe.total_running_time,
                 last_seen_time: exe.last_seen_time,
                 running: exe.running,
+                launches_by_hour: exe.launches_by_hour.clone(),
             });
         }
 
@@ -422,6 +423,7 @@ impl PreloadEngine {
             state: StateSnapshot {
                 model_time: stores.model_time,
                 last_accounting_time: stores.last_accounting_time,
+                scans_by_hour: stores.scans_by_hour.clone(),
                 exes,
                 maps,
                 exe_maps,
@@ -434,6 +436,7 @@ impl PreloadEngine {
         let mut stores = Stores {
             model_time: snapshot.state.model_time,
             last_accounting_time: snapshot.state.last_accounting_time,
+            scans_by_hour: snapshot.state.scans_by_hour,
             ..Default::default()
         };
 
@@ -450,6 +453,7 @@ impl PreloadEngine {
                 exe_mut.total_running_time = exe.total_running_time;
                 exe_mut.last_seen_time = exe.last_seen_time;
                 exe_mut.running = exe.running;
+                exe_mut.launches_by_hour = exe.launches_by_hour;
             }
         }
 
@@ -520,7 +524,7 @@ impl PreloadEngine {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::domain::Exe;
+    use crate::domain::{Exe, HOURS_PER_WEEK, HourCounts, HourOfWeek};
     use crate::domain::{ExeKey, MapKey, MapSegment, MarkovState, MemStat};
     use crate::observation::{AdmissionDecision, AdmissionPolicy, CandidateExe, Completeness};
     use crate::observation::{ModelUpdater, Observation, ObservationEvent, Scanner};
@@ -700,7 +704,11 @@ mod tests {
         // BY), which hands out ids in a new order and can swap an edge's ends.
         #[test]
         fn restoring_a_snapshot_rebuilds_the_same_model(
-            exes in prop::collection::vec((any::<bool>(), prop::option::of(0u64..1_000), 0u64..1_000), 0..8),
+            exes in prop::collection::vec(
+                (any::<bool>(), prop::option::of(0u64..1_000), 0u64..1_000, 0..HOURS_PER_WEEK, 0f32..50f32),
+                0..8,
+            ),
+            scans_by_hour in prop::array::uniform32(0f32..500f32),
             map_count in 0usize..8,
             attachments in prop::collection::vec((0u8..16, 0u8..16), 0..30),
             edges in prop::collection::vec(edge_strategy(), 0..20),
@@ -709,21 +717,25 @@ mod tests {
         ) {
             let model_time = 1_000;
             let active_window = 600;
+            let mut scans = [0.0; HOURS_PER_WEEK];
+            scans[..32].copy_from_slice(&scans_by_hour);
             let mut stores = Stores {
                 model_time,
                 last_accounting_time: model_time - 20,
+                scans_by_hour: HourCounts::from_array(scans),
                 ..Default::default()
             };
 
             let exe_ids: Vec<_> = exes
                 .iter()
                 .enumerate()
-                .map(|(i, &(running, last_seen, total))| {
+                .map(|(i, &(running, last_seen, total, hour, launches))| {
                     let id = stores.ensure_exe(ExeKey::new(format!("/exe/{i}")));
                     let exe = stores.exes.get_mut(id).unwrap();
                     exe.running = running;
                     exe.last_seen_time = last_seen;
                     exe.total_running_time = total;
+                    exe.launches_by_hour.add(HourOfWeek::new(hour).unwrap(), launches);
                     // As the updater keeps it: active since last seen.
                     if let Some(seen) = last_seen
                         && model_time - seen <= active_window
@@ -779,6 +791,7 @@ mod tests {
             prop_assert_eq!(model_by_path(&restored), model_by_path(&stores));
             prop_assert_eq!(restored.model_time, stores.model_time);
             prop_assert_eq!(restored.last_accounting_time, stores.last_accounting_time);
+            prop_assert_eq!(&restored.scans_by_hour, &stores.scans_by_hour);
         }
     }
 
@@ -877,6 +890,7 @@ mod tests {
             total_running_time: 30,
             last_seen_time: Some(90),
             running,
+            launches_by_hour: HourCounts::default(),
         };
         let snapshot = StoresSnapshot {
             meta: SnapshotMeta {
@@ -887,6 +901,7 @@ mod tests {
             state: StateSnapshot {
                 model_time: 100,
                 last_accounting_time: 80,
+                scans_by_hour: HourCounts::default(),
                 exes: vec![exe("/bin/b", false), exe("/bin/a", true)],
                 maps: Vec::new(),
                 exe_maps: Vec::new(),

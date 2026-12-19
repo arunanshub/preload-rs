@@ -22,6 +22,7 @@ libc.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 moka.workspace = true
+jiff.workspace = true
 
 [dev-dependencies]
 proptest.workspace = true

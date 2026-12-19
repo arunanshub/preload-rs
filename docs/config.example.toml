@@ -6,6 +6,8 @@
 cycle = 20
 # Whether to use correlation in prediction.
 use_correlation = true
+# Expect apps at the hours of the week they usually start, by the local clock.
+use_time_of_day = true
 # Minimum total mapped bytes to track an executable.
 minsize = 2000000
 # Active-set window for lazy Markov edges. Edges of exes not seen for this

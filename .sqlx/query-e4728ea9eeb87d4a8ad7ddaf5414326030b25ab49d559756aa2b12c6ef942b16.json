@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT path as \"path!\", total_running_time as \"total_running_time!\", last_seen_time, running as \"running!: bool\" FROM exes",
+  "query": "SELECT path as \"path!\", total_running_time as \"total_running_time!\", last_seen_time, running as \"running!: bool\", launches_by_hour FROM exes",
   "describe": {
     "columns": [
       {
@@ -46,6 +46,17 @@
             "name": "running"
           }
         }
+      },
+      {
+        "name": "launches_by_hour",
+        "ordinal": 4,
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "exes",
+            "name": "launches_by_hour"
+          }
+        }
       }
     ],
     "parameters": {
@@ -55,8 +66,9 @@
       false,
       false,
       true,
-      false
+      false,
+      true
     ]
   },
-  "hash": "3398917b3d4ddbfa62f0fe3bb2b6e515a5983b223a55158502adfdde48cd064e"
+  "hash": "e4728ea9eeb87d4a8ad7ddaf5414326030b25ab49d559756aa2b12c6ef942b16"
 }

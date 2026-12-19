@@ -1,6 +1,6 @@
 #![forbid(unsafe_code)]
 
-use crate::domain::{MapKey, MapSegment, MemStat, TouchedBlocks};
+use crate::domain::{HourOfWeek, MapKey, MapSegment, MemStat, TouchedBlocks};
 use std::path::PathBuf;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -25,6 +25,10 @@ pub enum ObservationEvent {
     },
     MemStat {
         mem: MemStat,
+    },
+    /// The hour of the local week when the scan ran.
+    LocalHour {
+        hour: HourOfWeek,
     },
     ObsEnd {
         time: u64,

@@ -72,6 +72,8 @@ All values are in seconds unless noted.
 - `cycle`: Length of one observation/prediction cycle. Smaller values react
   faster but can increase CPU usage.
 - `use_correlation`: Whether to use correlation between apps in prediction.
+- `use_time_of_day`: Whether to expect apps at the hours of the week they
+  usually start, by the local clock (`TZ` or `/etc/localtime`). Default: on.
 - `minsize`: Minimum total mapped bytes to admit an executable.
 - `active_window`: Time window for the active-set (limits Markov edges to recent
   executables). Edges of an executable not seen for this long are dropped with
@@ -185,10 +187,11 @@ because the page cache fills almost all free memory.
   predictor and planner, not what the kernel cached by itself.
 
   The trace is a JSON-lines file: one line per scan naming the running
-  processes and the blocks of their maps they had touched when sampled, plus
-  a line for each set of maps the segment has not seen yet, so maps that do
-  not change are written once. Traces from older versions, without touched
-  blocks, still replay; their maps count whole. It lists every program you ran
+  processes, the blocks of their maps they had touched when sampled and the
+  hour of the local week, plus a line for each set of maps the segment has
+  not seen yet, so maps that do not change are written once. Traces from
+  older versions still replay: without touched blocks their maps count
+  whole, and without the hour the time of day plays no part. It lists every program you ran
   and every file they mapped, so preload creates it readable only by its
   owner; treat it as private. Recording appends a new segment each time the
   daemon starts. If a write fails, as on a full disk, recording stops and

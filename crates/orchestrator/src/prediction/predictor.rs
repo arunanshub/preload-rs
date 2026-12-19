@@ -2,6 +2,7 @@
 
 use crate::domain::{ExeId, MarkovState};
 use crate::prediction::Prediction;
+use crate::prediction::launch_probability;
 use crate::stores::Stores;
 use config::Config;
 use std::collections::HashMap;
@@ -11,9 +12,13 @@ pub trait Predictor: Send + Sync {
     fn predict(&self, stores: &Stores) -> Prediction;
 }
 
+/// Scores each exe by the chance that it starts within the next cycle: from
+/// the Markov chains it shares with exes that run now and, with
+/// `use_time_of_day`, from how often it started in this hour of the week.
 #[derive(Debug, Clone)]
 pub struct MarkovPredictor {
     use_correlation: bool,
+    use_time_of_day: bool,
     cycle_secs: f32,
 }
 
@@ -21,6 +26,7 @@ impl MarkovPredictor {
     pub fn new(config: &Config) -> Self {
         Self {
             use_correlation: config.model.use_correlation,
+            use_time_of_day: config.model.use_time_of_day,
             cycle_secs: config.model.cycle.as_secs_f32(),
         }
     }
@@ -120,7 +126,13 @@ impl Predictor for MarkovPredictor {
             if exe.running {
                 prediction.exe_scores.insert(exe_id, 0.0);
             } else {
-                let not_needed_prob = not_needed.get(&exe_id).copied().unwrap_or(1.0);
+                let mut not_needed_prob = not_needed.get(&exe_id).copied().unwrap_or(1.0);
+                if self.use_time_of_day
+                    && let Some(hour) = stores.local_hour
+                {
+                    not_needed_prob *= 1.0
+                        - launch_probability(&exe.launches_by_hour, &stores.scans_by_hour, hour);
+                }
                 let needed = (1.0 - not_needed_prob).clamp(0.0, 1.0);
                 prediction.exe_scores.insert(exe_id, needed);
             }

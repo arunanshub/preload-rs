@@ -1,6 +1,6 @@
 #![forbid(unsafe_code)]
 
-use crate::domain::{MapKey, MarkovState, TouchedBlocks};
+use crate::domain::{HourCounts, MapKey, MarkovState, TouchedBlocks};
 use std::path::PathBuf;
 use std::time::SystemTime;
 
@@ -23,6 +23,8 @@ pub struct SnapshotMeta {
 pub struct StateSnapshot {
     pub model_time: u64,
     pub last_accounting_time: u64,
+    /// Scans in each hour of the local week.
+    pub scans_by_hour: HourCounts,
     pub exes: Vec<ExeRecord>,
     pub maps: Vec<MapRecord>,
     pub exe_maps: Vec<ExeMapRecord>,
@@ -36,6 +38,8 @@ pub struct ExeRecord {
     pub last_seen_time: Option<u64>,
     /// Running at the last scan before the save.
     pub running: bool,
+    /// Launches in each hour of the local week.
+    pub launches_by_hour: HourCounts,
 }
 
 #[derive(Debug, Clone)]

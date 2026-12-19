@@ -14,7 +14,7 @@ pub use exe_store::ExeStore;
 pub use map_store::MapStore;
 pub use markov_graph::MarkovGraph;
 
-use crate::domain::{Exe, ExeId, ExeKey, MapId, MapSegment, MarkovState};
+use crate::domain::{Exe, ExeId, ExeKey, HourCounts, HourOfWeek, MapId, MapSegment, MarkovState};
 use std::path::Path;
 
 #[derive(Debug, Default)]
@@ -26,6 +26,12 @@ pub struct Stores {
     pub active: ActiveSet,
     pub model_time: u64,
     pub last_accounting_time: u64,
+    /// Scans in each hour of the local week, fading like the launch counts
+    /// of each exe. Dividing one by the other gives how often an exe starts
+    /// in that hour.
+    pub scans_by_hour: HourCounts,
+    /// The hour of the local week of the latest scan, if the scanner knew it.
+    pub local_hour: Option<HourOfWeek>,
 }
 
 impl Stores {
