@@ -966,4 +966,163 @@ mod tests {
                 },
             )
     }
+
+    /// What a run of the model can do between two checks.
+    #[derive(Debug, Clone)]
+    enum Step {
+        /// A scan `secs` after the last, with the exes whose bits are set running.
+        Scan { secs: u64, running: u8 },
+        /// The exe's file is gone, as `prune_missing_files` finds.
+        Forget(usize),
+        /// preload saves and starts again, with a new active window.
+        Restart { window: u64 },
+    }
+
+    fn step_strategy() -> impl Strategy<Value = Step> {
+        prop_oneof![
+            8 => (1u64..120, any::<u8>()).prop_map(|(secs, running)| Step::Scan { secs, running }),
+            1 => (0usize..UPDATE_EXES).prop_map(Step::Forget),
+            1 => (30u64..300).prop_map(|window| Step::Restart { window }),
+        ]
+    }
+
+    const UPDATE_EXES: usize = 6;
+
+    /// The model update as preload first did it: an edge for every pair of
+    /// active exes, and each scan visits all of them.
+    fn update_all_pairs(
+        stores: &mut Stores,
+        running: &BTreeSet<PathBuf>,
+        now: u64,
+        window: u64,
+        decay: f32,
+    ) {
+        for path in running {
+            let id = stores.ensure_exe(ExeKey::new(path.clone()));
+            stores.exes.get_mut(id).unwrap().last_seen_time = Some(now);
+        }
+        let ids: Vec<_> = stores.exes.iter().map(|(id, _)| id).collect();
+        for &id in &ids {
+            let exe = stores.exes.get_mut(id).unwrap();
+            exe.running = running.contains(exe.key.path());
+        }
+        let running_ids: Vec<_> = ids
+            .iter()
+            .copied()
+            .filter(|&id| stores.exes.get(id).unwrap().running)
+            .collect();
+        stores.active.update(running_ids.iter().copied(), now);
+        stores.active.prune(now, window);
+        let active = stores.active.exes();
+        stores.markov.prune_inactive(&active);
+        let is_running = |stores: &Stores, id| stores.exes.get(id).unwrap().running;
+        let active: Vec<_> = active.into_iter().collect();
+        for (i, &a) in active.iter().enumerate() {
+            for &b in &active[i + 1..] {
+                let key = EdgeKey::new(a, b);
+                let state = MarkovState::from_running(
+                    is_running(stores, key.a()),
+                    is_running(stores, key.b()),
+                );
+                stores.ensure_markov_edge(key.a(), key.b(), now, state);
+            }
+        }
+        let period = now.saturating_sub(stores.last_accounting_time);
+        for &id in &running_ids {
+            let exe = stores.exes.get_mut(id).unwrap();
+            exe.total_running_time += period;
+        }
+        let flags: BTreeMap<_, _> = ids.iter().map(|&id| (id, is_running(stores, id))).collect();
+        for (key, edge) in stores.markov.iter_mut() {
+            let (a, b) = (flags[&key.a()], flags[&key.b()]);
+            if a && b {
+                edge.both_running_time += period;
+            }
+            edge.update_state(MarkovState::from_running(a, b), now, decay);
+        }
+        stores.last_accounting_time = now;
+        stores.model_time = now;
+    }
+
+    proptest! {
+        // The model update visits only the edges of exes that started,
+        // stopped, joined or left the active set, so a scan costs one pass
+        // over the active set instead of one over every pair of it. It must
+        // still leave the model exactly as visiting every pair does, through
+        // forgotten exes and restarts too, or predictions drift.
+        #[test]
+        fn the_model_update_matches_visiting_every_pair_of_active_exes(
+            steps in prop::collection::vec(step_strategy(), 1..40),
+        ) {
+            let updater_for = |window: u64| {
+                let mut config = Config::default();
+                config.model.active_window = Duration::from_secs(window);
+                config.model.half_life = Some(Duration::from_secs(60));
+                (crate::observation::DefaultModelUpdater::new(&config), config.model.decay_factor())
+            };
+            let mut window = 150;
+            let (mut updater, decay) = updater_for(window);
+            let policy = Recording { id: 0, hits: Arc::new(AtomicU32::new(0)) };
+            let paths: Vec<PathBuf> = (0..UPDATE_EXES).map(|i| PathBuf::from(format!("/usr/bin/app{i}"))).collect();
+
+            let mut stores = Stores::default();
+            let mut expected = Stores::default();
+            let mut now = 0;
+            for step in steps {
+                match step {
+                    Step::Scan { secs, running } => {
+                        now += secs;
+                        let running: BTreeSet<PathBuf> = paths
+                            .iter()
+                            .enumerate()
+                            .filter(|(i, _)| running & (1 << i) != 0)
+                            .map(|(_, path)| path.clone())
+                            .collect();
+                        let mut observation = vec![ObservationEvent::ObsBegin { time: now, scan_id: now }];
+                        for (pid, path) in running.iter().enumerate() {
+                            observation.push(ObservationEvent::ExeSeen { path: path.clone(), pid: pid as u32 + 1 });
+                        }
+                        observation.push(ObservationEvent::ObsEnd { time: now, scan_id: now, warnings: Vec::new() });
+
+                        let before: BTreeSet<_> = model_by_path(&expected).3.into_keys().collect();
+                        let delta = updater.apply(&mut stores, &observation, &policy).unwrap();
+                        update_all_pairs(&mut expected, &running, now, window, decay);
+
+                        let after: BTreeSet<_> = model_by_path(&expected).3.into_keys().collect();
+                        let new_edges: BTreeSet<_> = delta
+                            .new_edges
+                            .iter()
+                            .map(|(a, b)| {
+                                let (a, b) = (a.path().clone(), b.path().clone());
+                                if a < b { (a, b) } else { (b, a) }
+                            })
+                            .collect();
+                        let expected_new: BTreeSet<_> = after.difference(&before).cloned().collect();
+                        prop_assert_eq!(new_edges, expected_new, "new edges reported at {}", now);
+                    }
+                    Step::Forget(i) => {
+                        for stores in [&mut stores, &mut expected] {
+                            if let Some(id) = stores.exes.id_by_key(&ExeKey::new(paths[i].clone())) {
+                                stores.remove_exe(id);
+                            }
+                        }
+                    }
+                    Step::Restart { window: new_window } => {
+                        // A longer window brings back exes that have no
+                        // edges yet; a shorter one drops some.
+                        window = new_window;
+                        updater = updater_for(window).0;
+                        stores = PreloadEngine::stores_from_snapshot(PreloadEngine::snapshot_from_stores(&stores), window).unwrap();
+                        expected = PreloadEngine::stores_from_snapshot(PreloadEngine::snapshot_from_stores(&expected), window).unwrap();
+                    }
+                }
+                let (exes, active, _, edges) = model_by_path(&stores);
+                let (expected_exes, expected_active, _, expected_edges) = model_by_path(&expected);
+                prop_assert_eq!(exes, expected_exes, "exes at {}", now);
+                prop_assert_eq!(active, expected_active, "active set at {}", now);
+                prop_assert_eq!(edges, expected_edges, "edges at {}", now);
+                prop_assert_eq!(stores.last_accounting_time, expected.last_accounting_time);
+            }
+        }
+    }
 }
