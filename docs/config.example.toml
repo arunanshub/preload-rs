@@ -34,9 +34,9 @@ dopredict = true
 # Autosave interval in seconds.
 autosave = 3600
 # Executable path prefixes to include/exclude. "!" means deny.
-exeprefix = ["!/usr/sbin/", "!/usr/local/sbin/", "/usr/", "!/"]
+exeprefix = ["!/usr/sbin/", "!/usr/local/sbin/", "/usr/", "/opt/", "/snap/", "!/"]
 # Mapped file prefixes to include/exclude. "!" means deny.
-mapprefix = ["/usr/", "/lib/", "/var/cache/", "!/"]
+mapprefix = ["/usr/", "/lib/", "/var/cache/", "/opt/", "/snap/", "!/"]
 # Prefetch sort strategy: none | path | block | inode.
 sortstrategy = "block"
 # Prefetch worker concurrency. Omit for auto (CPU cores). 0 disables prefetch.
