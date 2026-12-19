@@ -105,6 +105,10 @@ See `docs/config.example.toml` for a complete example.
 All tests should pass on Linux. The procfs test is required because Linux is the
 target platform.
 
+[AGENTS.md](AGENTS.md#testing) holds the rules for writing tests and for
+mutation testing with cargo-mutants. `mise install` installs cargo-nextest and
+cargo-mutants.
+
 ## Development setup
 
 1. Install `sqlx-cli`.
