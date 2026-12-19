@@ -94,8 +94,7 @@ cargo mutants --in-diff /tmp/changes.diff
   `origin/master`.
 - To test one file, use `cargo mutants -f <path>`. The whole workspace has
   about 370 mutants and takes about 20 minutes on 4 cores with `-j 3`. Run it
-  in the background. Each job builds its own copy of the tree, so leave
-  memory for about 1 GiB per job.
+  in the background.
 - Each mutant is `caught` (a test failed), `missed` (every test passed),
   `timeout` or `unviable` (it does not compile). `mutants.out/missed.txt`
   lists the missed ones, and `mutants.out/diff/` holds each mutation.

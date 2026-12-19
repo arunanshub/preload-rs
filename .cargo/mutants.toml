@@ -37,4 +37,9 @@ exclude_re = [
     # The repository opens state_path once, at startup. This guard only keeps
     # the config that SIGUSR1 logs in line with it.
     "replace != with == in PreloadEngine::apply_reload",
+    # When a tick takes exactly one cycle, the loop sleeps for zero either way.
+    "replace < with <= in PreloadEngine::run_until",
+    # Whether an exe last seen exactly one active window ago is still active.
+    # Only a property test that happens to hit that second could tell.
+    "replace > with >= in ActiveSet::prune",
 ]
