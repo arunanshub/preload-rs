@@ -1,9 +1,10 @@
 #![forbid(unsafe_code)]
 
 use super::pagemap::touched_blocks;
-use crate::domain::{MapKey, MapSegment, MemStat};
+use crate::domain::{HourOfWeek, MapKey, MapSegment, MemStat};
 use crate::error::Error;
 use crate::observation::{Observation, ObservationEvent, ScanWarning, Scanner};
+use jiff::ZonedDateTime;
 use procfs::process::{MMapPath, MemoryMap, Process};
 use procfs::{Current, Meminfo, vmstat};
 use std::collections::HashMap;
@@ -264,6 +265,12 @@ impl Scanner for ProcfsScanner {
         if let Ok(mem) = Self::read_memstat() {
             events.push(ObservationEvent::MemStat { mem });
         }
+
+        // jiff reads the system time zone from `TZ` or /etc/localtime and
+        // falls back to UTC if it cannot.
+        events.push(ObservationEvent::LocalHour {
+            hour: HourOfWeek::of(&ZonedDateTime::now()),
+        });
 
         events.push(ObservationEvent::ObsEnd {
             time,

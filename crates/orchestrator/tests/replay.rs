@@ -1,7 +1,7 @@
 #![forbid(unsafe_code)]
 
 use config::Config;
-use orchestrator::domain::{MapKey, MapSegment, MemStat, TOUCH_BLOCK, TouchedBlocks};
+use orchestrator::domain::{HourOfWeek, MapKey, MapSegment, MemStat, TOUCH_BLOCK, TouchedBlocks};
 use orchestrator::error::Error;
 use orchestrator::observation::{Observation, ObservationEvent, ScanWarning, Scanner};
 use orchestrator::replay::{
@@ -109,9 +109,10 @@ fn observations() -> impl Strategy<Value = Vec<Observation>> {
         any::<u64>(),
         prop::collection::vec(proc, 0..4),
         prop::option::of(mem),
+        prop::option::of(0..168usize),
         prop::collection::vec(warning, 0..2),
     )
-        .prop_map(|(time, scan_id, procs, mem, warnings)| {
+        .prop_map(|(time, scan_id, procs, mem, hour, warnings)| {
             let mut events = vec![ObservationEvent::ObsBegin { time, scan_id }];
             for (exe, pid, maps, touched) in procs {
                 let exe = PathBuf::from(format!("/bin/{exe}"));
@@ -145,6 +146,9 @@ fn observations() -> impl Strategy<Value = Vec<Observation>> {
             }
             if let Some(mem) = mem {
                 events.push(ObservationEvent::MemStat { mem });
+            }
+            if let Some(hour) = hour.and_then(HourOfWeek::new) {
+                events.push(ObservationEvent::LocalHour { hour });
             }
             events.push(ObservationEvent::ObsEnd {
                 time,
@@ -228,6 +232,9 @@ fn the_writer_refuses_observations_it_could_not_replay() {
         map: MapSegment::new("/lib/libc.so", 0, 4096, time),
     };
     let mem = ObservationEvent::MemStat { mem: MEM };
+    let hour = ObservationEvent::LocalHour {
+        hour: HourOfWeek::new(9).unwrap(),
+    };
     let touched = |offset| ObservationEvent::MapTouched {
         map: MapKey::new("/lib/libc.so", offset, 4096),
         blocks: TouchedBlocks::default(),
@@ -246,6 +253,10 @@ fn the_writer_refuses_observations_it_could_not_replay() {
         (
             "two MemStat events",
             vec![begin.clone(), mem.clone(), mem, end.clone()],
+        ),
+        (
+            "two LocalHour events",
+            vec![begin.clone(), hour.clone(), hour, end.clone()],
         ),
         (
             "ObsEnd does not match ObsBegin",
@@ -348,8 +359,8 @@ fn the_reader_rejects_a_trace_it_cannot_replay_exactly() {
             "invalid trace: line 1: the trace does not start with a header",
         ),
         (
-            r#"{"type":"header","format":"preload-rs trace","version":3}"#.to_owned(),
-            r#"invalid trace: line 1: unsupported trace format "preload-rs trace" version 3"#,
+            r#"{"type":"header","format":"preload-rs trace","version":4}"#.to_owned(),
+            r#"invalid trace: line 1: unsupported trace format "preload-rs trace" version 4"#,
         ),
         (
             r#"{"type":"header","format":"other","version":1}"#.to_owned(),
@@ -372,6 +383,13 @@ fn the_reader_rejects_a_trace_it_cannot_replay_exactly() {
                 r#"{"type":"scan","time":20,"scan_id":1,"procs":[{"exe":"/usr/bin/vim","pid":7,"maps":0,"touched":[{"path":"/usr/bin/vim","offset":0,"length":65536,"blocks":[[0,2]]}]}],"mem":null,"warnings":[]}"#
             ),
             r#"invalid trace: line 3: touched blocks past the end of "/usr/bin/vim" at offset 0"#,
+        ),
+        (
+            format!(
+                "{header}\n{maps}\n{}\n",
+                r#"{"type":"scan","time":20,"scan_id":1,"procs":[],"mem":null,"hour":168,"warnings":[]}"#
+            ),
+            "invalid trace: line 3: no hour 168 in a week",
         ),
     ];
 

@@ -1,7 +1,9 @@
 #![forbid(unsafe_code)]
 
 use orchestrator::StateRepository;
-use orchestrator::domain::{MapKey, MarkovState, TOUCH_BLOCK, TouchedBlocks};
+use orchestrator::domain::{
+    HOURS_PER_WEEK, HourCounts, MapKey, MarkovState, TOUCH_BLOCK, TouchedBlocks,
+};
 use orchestrator::persistence::{
     ExeMapRecord, ExeRecord, MapRecord, MarkovRecord, SNAPSHOT_SCHEMA_VERSION, SnapshotMeta,
     SqliteRepository, StateSnapshot, StoresSnapshot,
@@ -18,6 +20,12 @@ async fn sqlite_roundtrip_snapshot() {
     let dir = tempdir().unwrap();
     let db_path = dir.path().join("state.db");
 
+    let mut launches = [0.0; HOURS_PER_WEEK];
+    launches[9] = 2.5;
+    launches[167] = 0.25;
+    let mut scans = [0.0; HOURS_PER_WEEK];
+    scans[9] = 360.0;
+    scans[100] = 90.5;
     let snapshot = StoresSnapshot {
         meta: SnapshotMeta {
             schema_version: SNAPSHOT_SCHEMA_VERSION,
@@ -27,12 +35,24 @@ async fn sqlite_roundtrip_snapshot() {
         state: StateSnapshot {
             model_time: 10,
             last_accounting_time: 5,
-            exes: vec![ExeRecord {
-                path: PathBuf::from("/usr/bin/app"),
-                total_running_time: 42,
-                last_seen_time: Some(9),
-                running: true,
-            }],
+            scans_by_hour: HourCounts::from_array(scans),
+            exes: vec![
+                ExeRecord {
+                    path: PathBuf::from("/usr/bin/app"),
+                    total_running_time: 42,
+                    last_seen_time: Some(9),
+                    running: true,
+                    launches_by_hour: HourCounts::from_array(launches),
+                },
+                // An exe never seen to start keeps no counts.
+                ExeRecord {
+                    path: PathBuf::from("/usr/bin/app2"),
+                    total_running_time: 1,
+                    last_seen_time: None,
+                    running: false,
+                    launches_by_hour: HourCounts::default(),
+                },
+            ],
             maps: vec![
                 MapRecord {
                     path: PathBuf::from("/usr/lib/libfoo.so"),
@@ -107,6 +127,10 @@ async fn sqlite_roundtrip_snapshot() {
     );
     assert_eq!(loaded.state.model_time, 10);
     assert_eq!(loaded.state.last_accounting_time, 5);
+    assert_eq!(
+        loaded.state.scans_by_hour, snapshot.state.scans_by_hour,
+        "scans in each hour should load as saved"
+    );
     assert_eq!(loaded.meta.created_at, snapshot.meta.created_at);
 }
 
@@ -150,9 +174,17 @@ async fn a_database_from_an_older_version_loads_with_what_it_lacks_unknown() {
     );
     assert_eq!(map.touched, None, "an old map has no touched blocks yet");
     assert!(
-        loaded.state.exes.iter().all(|exe| !exe.running),
-        "an old exe was not known to be running: {:?}",
+        loaded
+            .state
+            .exes
+            .iter()
+            .all(|exe| !exe.running && exe.launches_by_hour.is_empty()),
+        "an old exe was not known to be running or to have started: {:?}",
         loaded.state.exes
+    );
+    assert!(
+        loaded.state.scans_by_hour.is_empty(),
+        "an old state counted no scans by hour"
     );
     let edge = &loaded.state.markov_edges[0];
     assert_eq!(

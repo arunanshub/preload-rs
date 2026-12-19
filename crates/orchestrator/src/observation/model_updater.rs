@@ -56,6 +56,7 @@ impl ModelUpdater for DefaultModelUpdater {
         let mut running_paths: HashSet<std::path::PathBuf> = HashSet::new();
         let mut touched = Vec::new();
         let mut now = stores.model_time;
+        let mut local_hour = None;
 
         for event in observation {
             match event {
@@ -81,12 +82,14 @@ impl ModelUpdater for DefaultModelUpdater {
                 }
                 ObservationEvent::MapTouched { map, blocks } => touched.push((map, blocks)),
                 ObservationEvent::MemStat { .. } => {}
+                ObservationEvent::LocalHour { hour } => local_hour = Some(*hour),
                 ObservationEvent::ObsEnd { .. } => {}
             }
         }
 
         let mut delta = ModelDelta::default();
         let mut active_exe_ids = HashSet::new();
+        let mut new_exe_ids = HashSet::new();
 
         for (_, candidate) in candidates.into_iter() {
             match policy.decide(&candidate) {
@@ -102,6 +105,7 @@ impl ModelUpdater for DefaultModelUpdater {
                     let exe_id = stores.ensure_exe(exe_key.clone());
                     if is_new_exe {
                         delta.new_exes.push(exe_key.clone());
+                        new_exe_ids.insert(exe_id);
                     }
 
                     if let Some(exe) = stores.exes.get_mut(exe_id) {
@@ -143,6 +147,7 @@ impl ModelUpdater for DefaultModelUpdater {
         }
 
         // Update running flags and transitions.
+        let mut launched = Vec::new();
         let exe_ids: Vec<_> = stores.exes.iter().map(|(id, _)| id).collect();
         for exe_id in exe_ids {
             if let Some(exe_mut) = stores.exes.get_mut(exe_id) {
@@ -150,6 +155,11 @@ impl ModelUpdater for DefaultModelUpdater {
                 if exe_mut.running != is_running {
                     if is_running {
                         delta.running_now.push(exe_mut.key.clone());
+                        // An exe seen for the first time may have been
+                        // running long before preload started.
+                        if !new_exe_ids.contains(&exe_id) {
+                            launched.push(exe_id);
+                        }
                     } else {
                         delta.stopped_now.push(exe_mut.key.clone());
                     }
@@ -204,6 +214,26 @@ impl ModelUpdater for DefaultModelUpdater {
             }
         }
         stores.last_accounting_time = now;
+
+        // Count this scan and the launches it saw in the local hour. A scan
+        // without the hour leaves the counts as they are.
+        stores.local_hour = local_hour;
+        if let Some(hour) = local_hour {
+            let fade = (-self.decay * period as f32).exp();
+            stores.scans_by_hour.scale(fade);
+            stores.scans_by_hour.add(hour, 1.0);
+            let exe_ids: Vec<_> = stores.exes.iter().map(|(id, _)| id).collect();
+            for exe_id in exe_ids {
+                if let Some(exe) = stores.exes.get_mut(exe_id) {
+                    exe.launches_by_hour.scale(fade);
+                }
+            }
+            for exe_id in launched {
+                if let Some(exe) = stores.exes.get_mut(exe_id) {
+                    exe.launches_by_hour.add(hour, 1.0);
+                }
+            }
+        }
 
         // Update Markov transitions.
         for (key, edge) in stores.markov.iter_mut() {

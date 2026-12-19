@@ -16,6 +16,9 @@ pub struct Model {
     /// Whether to use correlation in prediction.
     pub use_correlation: bool,
 
+    /// Whether to expect apps at the hours of the week they usually start.
+    pub use_time_of_day: bool,
+
     /// Minimum total map size (bytes) to track an exe.
     pub minsize: u64,
 
@@ -48,6 +51,7 @@ impl Default for Model {
         Self {
             cycle: Duration::from_secs(20),
             use_correlation: true,
+            use_time_of_day: true,
             minsize: 2_000_000,
             active_window: DEFAULT_ACTIVE_WINDOW,
             half_life: None,

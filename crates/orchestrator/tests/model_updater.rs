@@ -3,7 +3,7 @@
 use config::Config;
 use orchestrator::{
     ModelDelta, ModelUpdater,
-    domain::{ExeKey, MapKey, MapSegment, TouchedBlocks},
+    domain::{ExeKey, HourOfWeek, MapKey, MapSegment, TouchedBlocks},
     observation::{DefaultAdmissionPolicy, DefaultModelUpdater, ObservationEvent},
     stores::Stores,
 };
@@ -307,4 +307,86 @@ fn running_time_accrues_to_running_exes_and_pairs() {
     let (_, edge) = stores.markov.iter().next().expect("edge between the apps");
     assert_eq!(edge.both_running_time, 10);
     assert_eq!(stores.last_accounting_time, 30);
+}
+
+// The time-of-day prior divides launches by scans in each hour of the week,
+// so both must be counted in the hour the scanner reported and fade at the
+// same rate as the rest of the model. An app already running when preload
+// first sees it did not start then, and counting it would teach preload that
+// every app starts at the hour preload was installed.
+#[test]
+fn scans_and_launches_count_in_their_local_hour_and_fade() {
+    let mut config = Config::default();
+    config.model.half_life = Some(std::time::Duration::from_secs(HOUR));
+    let policy = DefaultAdmissionPolicy::new(&config);
+    let mut updater = DefaultModelUpdater::new(&config);
+    let mut stores = Stores::default();
+    let mail = PathBuf::from("/usr/bin/mail");
+    let monday_9 = HourOfWeek::new(9).unwrap();
+    let monday_10 = HourOfWeek::new(10).unwrap();
+    let mut scan_in = |time: u64, hour: HourOfWeek, mail_runs: bool, stores: &mut Stores| {
+        let mut observation = vec![ObservationEvent::ObsBegin {
+            time,
+            scan_id: time,
+        }];
+        if mail_runs {
+            observation.push(ObservationEvent::ExeSeen {
+                path: mail.clone(),
+                pid: 1,
+            });
+            observation.push(ObservationEvent::MapSeen {
+                exe_path: mail.clone(),
+                map: MapSegment::new("/usr/lib/mail.so", 0, config.model.minsize, time),
+            });
+        }
+        observation.push(ObservationEvent::LocalHour { hour });
+        observation.push(ObservationEvent::ObsEnd {
+            time,
+            scan_id: time,
+            warnings: Vec::new(),
+        });
+        updater.apply(stores, &observation, &policy).unwrap();
+    };
+    let launches = |stores: &Stores| {
+        let (_, exe) = stores.exes.iter().next().expect("mail admitted");
+        exe.launches_by_hour.clone()
+    };
+
+    // Mail is running when preload starts, stops, and starts again.
+    scan_in(0, monday_9, true, &mut stores);
+    assert!(
+        launches(&stores).is_empty(),
+        "an app running at its first scan did not start then"
+    );
+    scan_in(20, monday_9, false, &mut stores);
+    scan_in(40, monday_9, true, &mut stores);
+    assert_eq!(stores.local_hour, Some(monday_9));
+    assert_eq!(launches(&stores).get(monday_9), 1.0, "mail started at 9");
+
+    let fade_20s = 0.5f32.powf(20.0 / 3600.0);
+    let scans_at_9 = (1.0 * fade_20s + 1.0) * fade_20s + 1.0;
+    assert!(
+        (stores.scans_by_hour.get(monday_9) - scans_at_9).abs() < 1e-5,
+        "three scans at 9, the older ones faded: {} != {scans_at_9}",
+        stores.scans_by_hour.get(monday_9)
+    );
+
+    // One half-life later, in the next hour.
+    scan_in(40 + HOUR, monday_10, false, &mut stores);
+    assert_eq!(stores.local_hour, Some(monday_10));
+    assert!(
+        (stores.scans_by_hour.get(monday_9) - scans_at_9 / 2.0).abs() < 1e-5,
+        "the scans at 9 should have halved"
+    );
+    assert_eq!(stores.scans_by_hour.get(monday_10), 1.0);
+    assert!(
+        (launches(&stores).get(monday_9) - 0.5).abs() < 1e-5,
+        "the launch at 9 should have halved, got {}",
+        launches(&stores).get(monday_9)
+    );
+    assert_eq!(
+        launches(&stores).get(monday_10),
+        0.0,
+        "mail did not start at 10"
+    );
 }

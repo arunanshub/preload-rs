@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO state (id, schema_version, app_version, created_at, model_time, last_accounting_time, scans_by_hour) VALUES (1, ?, ?, ?, ?, ?, ?)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 6
+    },
+    "nullable": []
+  },
+  "hash": "046b66e6c411de0ad06edefa1af3902e6a97c3b772407729c05812f68fa238da"
+}

@@ -1,8 +1,10 @@
 #![forbid(unsafe_code)]
 
 use config::Config;
-use orchestrator::domain::{ExeKey, MapSegment, MarkovState};
-use orchestrator::prediction::{MarkovPredictor, Predictor};
+use orchestrator::domain::{
+    ExeKey, HOURS_PER_WEEK, HourCounts, HourOfWeek, MapSegment, MarkovState,
+};
+use orchestrator::prediction::{MarkovPredictor, Predictor, launch_probability};
 use orchestrator::stores::{EdgeKey, Stores};
 use std::path::PathBuf;
 use std::time::Duration;
@@ -171,4 +173,71 @@ fn predictor_scores_stay_finite_with_nan_edge_data() {
         assert!(score.is_finite());
         assert!((0.0..=1.0).contains(score));
     }
+}
+
+/// An app that starts at the same hour every week is needed then even when no
+/// running app leads to it, and an app that both a running app and the hour
+/// point to is needed if either is right: 1 - (1 - p_markov)(1 - p_hour).
+/// With `use_time_of_day` off, the hour counts for nothing.
+#[test]
+fn the_hour_of_the_week_adds_to_what_running_apps_suggest() {
+    let mut config = Config::default();
+    config.model.use_correlation = false;
+    config.model.cycle = Duration::from_secs(20);
+
+    let mut stores = Stores::default();
+    let mail = stores.ensure_exe(ExeKey::new("/usr/bin/mail"));
+    let browser = stores.ensure_exe(ExeKey::new("/usr/bin/browser"));
+    let chat = stores.ensure_exe(ExeKey::new("/usr/bin/chat"));
+    stores.model_time = 10;
+    stores.exes.get_mut(browser).unwrap().running = true;
+
+    // The browser leads to mail as in the first test.
+    stores.ensure_markov_edge(mail, browser, 10, MarkovState::BOnly);
+    let edge = stores.markov.get_mut(EdgeKey::new(mail, browser)).unwrap();
+    let b_only = MarkovState::BOnly.index();
+    edge.time_to_leave[b_only] = 10.0;
+    edge.transition_prob[b_only][MarkovState::AOnly.index()] = 0.5;
+    let p_markov = (1.0 - (-2.0f32).exp()) * 0.5;
+
+    // Ten weeks of scans, and every app started on each Monday at 9.
+    let monday_9 = HourOfWeek::new(9).unwrap();
+    stores.local_hour = Some(monday_9);
+    stores.scans_by_hour = HourCounts::from_array([1800.0; HOURS_PER_WEEK]);
+    for exe in [mail, browser, chat] {
+        stores
+            .exes
+            .get_mut(exe)
+            .unwrap()
+            .launches_by_hour
+            .add(monday_9, 10.0);
+    }
+    let p_hour = launch_probability(
+        &stores.exes.get(chat).unwrap().launches_by_hour,
+        &stores.scans_by_hour,
+        monday_9,
+    );
+    assert!(p_hour > 0.0);
+
+    let scores = MarkovPredictor::new(&config).predict(&stores).exe_scores;
+    assert!(
+        (scores[&chat] - p_hour).abs() < 1e-6,
+        "chat has only the hour for it: {} != {p_hour}",
+        scores[&chat]
+    );
+    let both = 1.0 - (1.0 - p_markov) * (1.0 - p_hour);
+    assert!(
+        (scores[&mail] - both).abs() < 1e-6,
+        "mail has the browser and the hour for it: {} != {both}",
+        scores[&mail]
+    );
+    assert_eq!(scores[&browser], 0.0, "a running app needs no prefetch");
+
+    config.model.use_time_of_day = false;
+    let scores = MarkovPredictor::new(&config).predict(&stores).exe_scores;
+    assert_eq!(scores[&chat], 0.0, "with use_time_of_day off");
+    assert!(
+        (scores[&mail] - p_markov).abs() < 1e-6,
+        "with use_time_of_day off"
+    );
 }
