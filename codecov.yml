@@ -1,0 +1,16 @@
+# Codecov settings (https://docs.codecov.com/docs/codecov-yaml).
+coverage:
+  status:
+    project:
+      default:
+        # Compare with the base commit, but let coverage drift by up to 1%.
+        # Property tests draw new inputs on every run, so a line or two can be
+        # hit in one run and missed in the next.
+        target: auto
+        threshold: 1%
+    patch:
+      default:
+        # Lines a pull request adds or changes. A fixed bar rather than the
+        # project's own coverage, which would make each new line need about
+        # 90%. cargo-mutants checks whether those tests catch bugs.
+        target: 80%
