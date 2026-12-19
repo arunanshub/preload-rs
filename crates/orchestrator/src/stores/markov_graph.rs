@@ -36,6 +36,10 @@ impl MarkovGraph {
         self.edges.get_mut(&key)
     }
 
+    pub fn remove(&mut self, key: EdgeKey) -> Option<MarkovEdge> {
+        self.edges.remove(&key)
+    }
+
     /// Remove every edge that involves `exe`.
     pub fn remove_exe(&mut self, exe: ExeId) {
         self.edges.retain(|key, _| key.0 != exe && key.1 != exe);

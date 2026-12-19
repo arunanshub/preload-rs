@@ -3,15 +3,22 @@
 use crate::domain::ExeId;
 use std::collections::{HashMap, HashSet};
 
+/// The exes seen within the active window. The Markov graph keeps an edge
+/// for each pair of them.
 #[derive(Debug, Default)]
 pub struct ActiveSet {
     last_seen: HashMap<ExeId, u64>,
+    /// Exes that entered the set since the last [`take_joined`](Self::take_joined).
+    /// After a restore that is every exe in it.
+    joined: HashSet<ExeId>,
 }
 
 impl ActiveSet {
     pub fn update(&mut self, active_now: impl IntoIterator<Item = ExeId>, now: u64) {
         for exe_id in active_now {
-            self.last_seen.insert(exe_id, now);
+            if self.last_seen.insert(exe_id, now).is_none() {
+                self.joined.insert(exe_id);
+            }
         }
     }
 
@@ -25,11 +32,19 @@ impl ActiveSet {
                 true
             }
         });
+        self.joined.retain(|exe_id| !removed.contains(exe_id));
         removed
     }
 
     pub fn remove(&mut self, exe_id: ExeId) {
         self.last_seen.remove(&exe_id);
+        self.joined.remove(&exe_id);
+    }
+
+    /// The exes that entered the set since the last call. Their edges to the
+    /// rest of the set may be missing or out of date.
+    pub fn take_joined(&mut self) -> HashSet<ExeId> {
+        std::mem::take(&mut self.joined)
     }
 
     pub fn exes(&self) -> HashSet<ExeId> {
