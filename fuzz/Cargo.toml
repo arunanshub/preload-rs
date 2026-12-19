@@ -31,3 +31,10 @@ path = "fuzz_targets/touched_blocks.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "edge_row"
+path = "fuzz_targets/edge_row.rs"
+test = false
+doc = false
+bench = false

@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "DELETE FROM exe_edges",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": []
+  },
+  "hash": "e0eca91f9d5694ea465ca54bd9b43e35644503f743899c54cf54876a59d998c8"
+}

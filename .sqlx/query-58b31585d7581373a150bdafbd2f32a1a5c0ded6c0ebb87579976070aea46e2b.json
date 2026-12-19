@@ -1,0 +1,38 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT exe_id as \"exe_id!\", edges as \"edges!\" FROM exe_edges",
+  "describe": {
+    "columns": [
+      {
+        "name": "exe_id!",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "exe_edges",
+            "name": "exe_id"
+          }
+        }
+      },
+      {
+        "name": "edges!",
+        "ordinal": 1,
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "exe_edges",
+            "name": "edges"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [
+      false,
+      false
+    ]
+  },
+  "hash": "58b31585d7581373a150bdafbd2f32a1a5c0ded6c0ebb87579976070aea46e2b"
+}

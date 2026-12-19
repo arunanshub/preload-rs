@@ -75,8 +75,8 @@ async fn sqlite_roundtrip_snapshot() {
                 prob: 1.0,
             }],
             markov_edges: vec![MarkovRecord {
-                exe_a: PathBuf::from("/usr/bin/app"),
-                exe_b: PathBuf::from("/usr/bin/app2"),
+                exe_a: 0,
+                exe_b: 1,
                 time_to_leave: [0.0, 1.5, 2.5, 3.5],
                 transition_prob: [
                     [0.0, 0.25, 0.5, 0.25],
@@ -132,6 +132,17 @@ async fn sqlite_roundtrip_snapshot() {
         "scans in each hour should load as saved"
     );
     assert_eq!(loaded.meta.created_at, snapshot.meta.created_at);
+
+    // preload saves every hour into the same database. A later save
+    // replaces what the earlier one wrote: the edge as it is now, once.
+    let mut later = snapshot.clone();
+    later.state.markov_edges[0].both_running_time = 60;
+    repo.save(&later).await.unwrap();
+    assert_eq!(
+        repo.load().await.unwrap().state.markov_edges,
+        later.state.markov_edges,
+        "a second save should replace the edges of the first"
+    );
 }
 
 // A database written by an older version must still load. What it lacks is
@@ -196,6 +207,84 @@ async fn a_database_from_an_older_version_loads_with_what_it_lacks_unknown() {
         ),
         (10, None, None, None),
         "an old edge has no saved state or clocks"
+    );
+
+    // The next save moves the edge to the current layout. Loading after it
+    // must find the edge once, with what it lacked filled in as a restore
+    // fills it in: the state its exes were in, clocks at the model time.
+    repo.save(&loaded).await.unwrap();
+    let resaved = repo.load().await.unwrap();
+    assert_eq!(
+        resaved.state.markov_edges.len(),
+        1,
+        "the edge should load once after the save: {:?}",
+        resaved.state.markov_edges
+    );
+    let edge = &resaved.state.markov_edges[0];
+    let path = |index: usize| resaved.state.exes[index].path.clone();
+    assert_eq!(
+        (path(edge.exe_a), path(edge.exe_b)),
+        (
+            PathBuf::from("/usr/bin/app"),
+            PathBuf::from("/usr/bin/app2")
+        )
+    );
+    assert_eq!(
+        (
+            edge.both_running_time,
+            edge.state,
+            edge.last_change_time,
+            edge.state_last_left
+        ),
+        (10, Some(MarkovState::Neither), Some(0), Some([0; 4])),
+        "the saved edge keeps what it had and gains a state and clocks"
+    );
+}
+
+// A save rewrites the whole model, and SQLite keeps its write-ahead log at
+// its largest size for reuse. Without emptying it, the model would take
+// twice its size on disk: 130 MiB instead of 65 MiB with 1000 apps.
+#[tokio::test]
+async fn a_save_leaves_the_write_ahead_log_empty() {
+    let dir = tempdir().unwrap();
+    let db_path = dir.path().join("state.db");
+    let repo = SqliteRepository::new(db_path).await.unwrap();
+    let mut snapshot = repo.load().await.unwrap();
+    snapshot.state.exes = (0..50)
+        .map(|i| ExeRecord {
+            path: PathBuf::from(format!("/usr/bin/app{i}")),
+            total_running_time: 0,
+            last_seen_time: Some(0),
+            running: false,
+            launches_by_hour: HourCounts::default(),
+        })
+        .collect();
+    for a in 0..50 {
+        for b in a + 1..50 {
+            snapshot.state.markov_edges.push(MarkovRecord {
+                exe_a: a,
+                exe_b: b,
+                time_to_leave: [1.0; 4],
+                transition_prob: [[0.25; 4]; 4],
+                both_running_time: 0,
+                state: Some(MarkovState::Neither),
+                last_change_time: Some(0),
+                state_last_left: Some([0; 4]),
+            });
+        }
+    }
+
+    repo.save(&snapshot).await.unwrap();
+
+    let log = std::fs::metadata(dir.path().join("state.db-wal"))
+        .unwrap()
+        .len();
+    assert_eq!(log, 0, "the write-ahead log should be empty after a save");
+    let loaded = repo.load().await.unwrap();
+    assert_eq!(
+        loaded.state.markov_edges.len(),
+        50 * 49 / 2,
+        "every edge should be in the database itself"
     );
 }
 

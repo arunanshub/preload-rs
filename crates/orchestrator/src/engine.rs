@@ -1,7 +1,7 @@
 #![forbid(unsafe_code)]
 
 use crate::clock::Clock;
-use crate::domain::{ExeKey, MapSegment, MarkovEdge, MarkovState, MemStat};
+use crate::domain::{ExeKey, MapSegment, MemStat};
 use crate::error::Error;
 use crate::metrics::{HitRateTotals, HitRateTracker, LaunchHit, ResidencyProbe};
 use crate::observation::{AdmissionPolicy, ModelDelta, ModelUpdater, ObservationEvent, Scanner};
@@ -370,7 +370,9 @@ impl PreloadEngine {
 
     fn snapshot_from_stores(stores: &Stores) -> StoresSnapshot {
         let mut exes = Vec::new();
-        for (_, exe) in stores.exes.iter() {
+        let mut index_of = std::collections::HashMap::new();
+        for (exe_id, exe) in stores.exes.iter() {
+            index_of.insert(exe_id, exes.len());
             exes.push(ExeRecord {
                 path: exe.key.path().clone(),
                 total_running_time: exe.total_running_time,
@@ -406,15 +408,13 @@ impl PreloadEngine {
 
         let mut markov_edges = Vec::new();
         for (key, edge) in stores.markov.iter() {
-            let Some(exe_a) = stores.exes.get(key.a()) else {
-                continue;
-            };
-            let Some(exe_b) = stores.exes.get(key.b()) else {
+            let (Some(&exe_a), Some(&exe_b)) = (index_of.get(&key.a()), index_of.get(&key.b()))
+            else {
                 continue;
             };
             markov_edges.push(MarkovRecord {
-                exe_a: exe_a.key.path().clone(),
-                exe_b: exe_b.key.path().clone(),
+                exe_a,
+                exe_b,
                 time_to_leave: edge.time_to_leave,
                 transition_prob: edge.transition_prob,
                 both_running_time: edge.both_running_time,
@@ -456,14 +456,16 @@ impl PreloadEngine {
             stores.ensure_map(segment);
         }
 
-        for exe in snapshot.state.exes {
-            let exe_key = ExeKey::new(exe.path);
+        let mut exe_ids = Vec::with_capacity(snapshot.state.exes.len());
+        for exe in &snapshot.state.exes {
+            let exe_key = ExeKey::new(exe.path.clone());
             let exe_id = stores.ensure_exe(exe_key);
+            exe_ids.push(exe_id);
             if let Some(exe_mut) = stores.exes.get_mut(exe_id) {
                 exe_mut.total_running_time = exe.total_running_time;
                 exe_mut.last_seen_time = exe.last_seen_time;
                 exe_mut.running = exe.running;
-                exe_mut.launches_by_hour = exe.launches_by_hour;
+                exe_mut.launches_by_hour = exe.launches_by_hour.clone();
             }
         }
 
@@ -491,31 +493,17 @@ impl PreloadEngine {
             stores.attach_map(exe_id, map_id);
         }
 
-        for record in snapshot.state.markov_edges {
-            let exe_a_key = ExeKey::new(record.exe_a);
-            let exe_b_key = ExeKey::new(record.exe_b);
-            let a = stores
-                .exes
-                .id_by_key(&exe_a_key)
-                .ok_or_else(|| Error::ExeMissing(exe_a_key.path().clone()))?;
-            let b = stores
-                .exes
-                .id_by_key(&exe_b_key)
-                .ok_or_else(|| Error::ExeMissing(exe_b_key.path().clone()))?;
-            let running = |id| stores.exes.get(id).is_some_and(|exe| exe.running);
-            // A state saved before preload kept these fields: assume the edge
-            // has just entered the state its exes were saved in.
-            let now = stores.model_time;
-            let edge = MarkovEdge {
-                state: record
-                    .state
-                    .unwrap_or_else(|| MarkovState::from_running(running(a), running(b))),
-                last_change_time: record.last_change_time.unwrap_or(now),
-                state_last_left: record.state_last_left.unwrap_or([now; 4]),
-                time_to_leave: record.time_to_leave,
-                transition_prob: record.transition_prob,
-                both_running_time: record.both_running_time,
+        for record in &snapshot.state.markov_edges {
+            // An edge to an exe the snapshot doesn't list, or from an exe to
+            // itself, holds nothing to restore.
+            let (Some(&a), Some(&b)) = (exe_ids.get(record.exe_a), exe_ids.get(record.exe_b))
+            else {
+                continue;
             };
+            if a == b {
+                continue;
+            }
+            let edge = record.edge(&snapshot.state.exes, stores.model_time);
             // The record is seen from `exe_a`, but ids are handed out afresh
             // on every load, in whatever order the exes came back: the edge's
             // first end may now be the other exe.
@@ -535,7 +523,7 @@ impl PreloadEngine {
 mod tests {
     use super::*;
     use crate::domain::{Exe, HOURS_PER_WEEK, HourCounts, HourOfWeek};
-    use crate::domain::{ExeKey, MapKey, MapSegment, MarkovState, MemStat};
+    use crate::domain::{ExeKey, MapKey, MapSegment, MarkovEdge, MarkovState, MemStat};
     use crate::observation::{AdmissionDecision, AdmissionPolicy, CandidateExe, Completeness};
     use crate::observation::{ModelUpdater, Observation, ObservationEvent, Scanner};
     use crate::persistence::NoopRepository;
@@ -789,11 +777,22 @@ mod tests {
             }
 
             let mut snapshot = PreloadEngine::snapshot_from_stores(&stores);
-            let order = &mut snapshot.state.exes;
+            // `order[i]` is the position the exe now at `i` had before.
+            let mut order: Vec<usize> = (0..snapshot.state.exes.len()).collect();
             let len = order.len().max(1);
             order.rotate_left(rotate % len);
             if reverse {
                 order.reverse();
+            }
+            let mut now_at = vec![0; order.len()];
+            for (new, &old) in order.iter().enumerate() {
+                now_at[old] = new;
+            }
+            let exes = std::mem::take(&mut snapshot.state.exes);
+            snapshot.state.exes = order.iter().map(|&old| exes[old].clone()).collect();
+            for edge in &mut snapshot.state.markov_edges {
+                edge.exe_a = now_at[edge.exe_a];
+                edge.exe_b = now_at[edge.exe_b];
             }
             let restored = PreloadEngine::stores_from_snapshot(snapshot, active_window)
                 .expect("a snapshot of valid stores loads");
@@ -915,9 +914,10 @@ mod tests {
                 exes: vec![exe("/bin/b", false), exe("/bin/a", true)],
                 maps: Vec::new(),
                 exe_maps: Vec::new(),
+                // Seen from "/bin/a", the second exe.
                 markov_edges: vec![MarkovRecord {
-                    exe_a: "/bin/a".into(),
-                    exe_b: "/bin/b".into(),
+                    exe_a: 1,
+                    exe_b: 0,
                     time_to_leave: [1.0, 2.0, 3.0, 4.0],
                     transition_prob: [[0.5; 4]; 4],
                     both_running_time: 7,

@@ -38,6 +38,7 @@ them to learn why preload-rs works the way it does before you change it.
 | [0011](0011-fuzzing.md) | Fuzz the code that reads untrusted input | #331 |
 | [0012](0012-systemd-service.md) | Ship a systemd unit that does not starve preload | #333 |
 | [0013](0013-update-only-changed-edges.md) | Update only the edges a scan can change | #334 |
+| [0014](0014-edge-rows.md) | Save each app's edges in one row | #335 |
 
 ## Adding a record
 

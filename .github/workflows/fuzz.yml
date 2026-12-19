@@ -28,7 +28,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        target: [trace_reader, touched_blocks]
+        target: [trace_reader, touched_blocks, edge_row]
 
     steps:
       - uses: actions/checkout@v7
