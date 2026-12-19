@@ -104,21 +104,24 @@ impl Prefetcher for PosixFadvisePrefetcher {
             })
             .collect();
 
-        let mut stream = stream::iter(tasks).map(|(map_key, path, offset, length)| async move {
-            let join =
-                tokio::task::spawn_blocking(move || Self::readahead(&path, offset, length)).await;
-            match join {
-                Ok(result) => (map_key, result),
-                Err(err) => {
-                    let err = std::io::Error::other(err);
-                    (map_key, Err(err))
+        let mut results = stream::iter(tasks)
+            .map(|(map_key, path, offset, length)| async move {
+                let join =
+                    tokio::task::spawn_blocking(move || Self::readahead(&path, offset, length))
+                        .await;
+                match join {
+                    Ok(result) => (map_key, result),
+                    Err(err) => {
+                        let err = std::io::Error::other(err);
+                        (map_key, Err(err))
+                    }
                 }
-            }
-        });
+            })
+            // Build the buffer once: rebuilding it per item started up to
+            // `concurrency` tasks, kept one result and detached the rest.
+            .buffer_unordered(concurrency);
 
-        while let Some((map_key, result)) =
-            stream.by_ref().buffer_unordered(concurrency).next().await
-        {
+        while let Some((map_key, result)) = results.next().await {
             match result {
                 Ok(()) => report.num_maps += 1,
                 Err(err) => {
@@ -136,7 +139,35 @@ impl Prefetcher for PosixFadvisePrefetcher {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::domain::MapSegment;
     use proptest::prelude::*;
+
+    #[tokio::test]
+    async fn execute_reports_every_map_at_any_concurrency() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let mut stores = Stores::default();
+        let mut maps = Vec::new();
+        for i in 0..10 {
+            let path = dir.path().join(format!("file-{i}"));
+            std::fs::write(&path, vec![0u8; 8192]).expect("write");
+            maps.push(stores.ensure_map(MapSegment::new(path, 0, 8192, 0)));
+        }
+        let missing = dir.path().join("missing");
+        maps.push(stores.ensure_map(MapSegment::new(missing, 0, 8192, 0)));
+        let plan = PrefetchPlan {
+            maps,
+            total_bytes: 11 * 8192,
+            budget_bytes: u64::MAX,
+        };
+
+        for concurrency in [1, 2, 4, 8] {
+            let report = PosixFadvisePrefetcher::new(concurrency)
+                .execute(&plan, &stores)
+                .await;
+            assert_eq!(report.num_maps, 10, "concurrency {concurrency}");
+            assert_eq!(report.failures.len(), 1, "concurrency {concurrency}");
+        }
+    }
 
     proptest! {
         #[test]
