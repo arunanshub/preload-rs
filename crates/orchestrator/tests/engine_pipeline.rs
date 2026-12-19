@@ -150,7 +150,8 @@ async fn engine_tick_flows_through_pipeline() {
     };
 
     let mut engine = PreloadEngine::new(config, services).await.unwrap();
-    let _ = engine.tick().await.unwrap();
+    let report = engine.tick().await.unwrap();
+    assert_eq!(report.prediction.num_maps_scored, 2, "{report:?}");
 
     let plans = SpyPrefetcher::take_inner(&spy_handle);
     assert_eq!(plans.len(), 1);

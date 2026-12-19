@@ -54,15 +54,21 @@ impl Clock for ManualClock {
     }
 }
 
-/// Reports `first` on the first scan and nothing afterwards, and requests
-/// shutdown during scan number `stop_at`.
+/// Reports `first` on the first scan and nothing afterwards, takes
+/// `SCAN_TIME` of the clock's time per scan, and requests shutdown during scan
+/// number `stop_at`.
 struct ScriptedScanner {
     first: Vec<ObservationEvent>,
+    clock: ManualClock,
     stop_at: Arc<Mutex<(u64, CancellationToken)>>,
 }
 
+/// How long each scan takes on the manual clock.
+const SCAN_TIME: Duration = Duration::from_secs(5);
+
 impl Scanner for ScriptedScanner {
     fn scan(&mut self, time: u64, scan_id: u64) -> Result<Observation, Error> {
+        *self.clock.elapsed.lock().unwrap() += SCAN_TIME;
         let mut events = vec![ObservationEvent::ObsBegin { time, scan_id }];
         events.append(&mut self.first);
         events.push(ObservationEvent::ObsEnd {
@@ -110,6 +116,7 @@ impl Harness {
         let services = Services {
             scanner: Box::new(ScriptedScanner {
                 first: first_scan,
+                clock: clock.clone(),
                 stop_at: stop_at.clone(),
             }),
             admission: Box::new(DefaultAdmissionPolicy::new(&config)),
@@ -162,8 +169,9 @@ async fn run_loop_sleeps_out_each_cycle_and_saves_on_shutdown() {
 
     harness.run_until_scan(3, Vec::new()).await;
 
-    let twenty_seconds = Duration::from_secs(20);
-    assert_eq!(harness.clock.sleeps(), vec![twenty_seconds; 3]);
+    // Each 5 s scan leaves 15 s of the 20 s cycle to sleep.
+    let fifteen_seconds = Duration::from_secs(15);
+    assert_eq!(harness.clock.sleeps(), vec![fifteen_seconds; 3]);
     assert_eq!(harness.saves(), 1, "only the shutdown save");
 }
 
@@ -172,7 +180,7 @@ async fn run_loop_sleeps_out_each_cycle_and_saves_on_shutdown() {
 async fn run_loop_saves_once_per_autosave_interval() {
     let mut harness = Harness::new(config(20, 60, false), Vec::new()).await;
 
-    // Scans run at 0, 20, ... 120 s; the saves fall at 60 s and 120 s.
+    // Scans end at 5, 25, ... 125 s; the saves fall after 65 s and 125 s.
     harness.run_until_scan(7, Vec::new()).await;
 
     assert_eq!(harness.saves(), 2);
@@ -205,7 +213,7 @@ async fn run_loop_applies_control_events_before_the_next_scan() {
         )
         .await;
 
-    assert_eq!(harness.clock.sleeps(), vec![Duration::from_secs(30); 2]);
+    assert_eq!(harness.clock.sleeps(), vec![Duration::from_secs(25); 2]);
     assert_eq!(harness.saves(), 1);
 }
 
