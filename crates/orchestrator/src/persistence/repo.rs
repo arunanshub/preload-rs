@@ -8,7 +8,10 @@ use crate::persistence::{
 use async_trait::async_trait;
 use sqlx::SqlitePool;
 use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions};
-use std::path::PathBuf;
+use std::fs::{self, OpenOptions, Permissions};
+use std::io;
+use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 use tracing::debug;
 
@@ -60,6 +63,7 @@ impl SqliteRepository {
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent)?;
         }
+        make_private(&path)?;
 
         let options = SqliteConnectOptions::new()
             .filename(&path)
@@ -310,4 +314,36 @@ impl StateRepository for SqliteRepository {
     async fn save(&self, snapshot: &StoresSnapshot) -> Result<(), Error> {
         self.save_snapshot(snapshot).await
     }
+}
+
+/// Make the database at `path` readable and writable only by its owner,
+/// creating it if it doesn't exist.
+///
+/// The state lists every program each user ran and when, so other local users
+/// must not read it. A database created by an older version, under the
+/// default umask, is world-readable: its permissions are narrowed too. SQLite
+/// gives the `-wal` and `-shm` files it creates the database's permissions,
+/// but ones left by an older version keep theirs, so they are narrowed as well.
+///
+/// A file that is already private keeps its mode: preload may not own it, and
+/// changing it would then fail. A `-wal` or `-shm` file it cannot inspect is
+/// left to SQLite, which reports the error when it opens the file.
+fn make_private(path: &Path) -> io::Result<()> {
+    OpenOptions::new()
+        .create(true)
+        .append(true)
+        .mode(0o600)
+        .open(path)?;
+    let mut wal = path.as_os_str().to_owned();
+    wal.push("-wal");
+    let mut shm = path.as_os_str().to_owned();
+    shm.push("-shm");
+    for file in [path.as_os_str(), &wal, &shm] {
+        if let Ok(meta) = fs::metadata(file)
+            && meta.permissions().mode() & 0o077 != 0
+        {
+            fs::set_permissions(file, Permissions::from_mode(0o600))?;
+        }
+    }
+    Ok(())
 }

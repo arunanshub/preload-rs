@@ -187,6 +187,10 @@ because the page cache fills almost all free memory.
 - **Linux only:** uses `/proc` and `posix_fadvise`.
 - **Prefetching uses disk I/O:** it can increase I/O load on slow disks. Tune
   `prefetch_rate`, `prefetch_concurrency` and memory budget to fit your system.
+- **Private state:** the state database lists every program each user ran
+  and when, so preload creates it (and its `-wal` and `-shm` files) readable
+  only by its owner, and narrows a database that an older version left
+  world-readable.
 - **Permissions:** prefetch uses `posix_fadvise` on files; lack of permission can
   cause warnings but should not crash the daemon.
 
