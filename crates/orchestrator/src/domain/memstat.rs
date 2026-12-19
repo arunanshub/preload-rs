@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 
-/// System memory statistics. All values are in KiB, as in `/proc/meminfo`.
+/// System memory statistics. All values are in KiB, as in `/proc/meminfo`
+/// and `/proc/vmstat`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct MemStat {
     /// Total usable RAM (`MemTotal`).
