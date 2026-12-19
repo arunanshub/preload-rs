@@ -1,0 +1,6 @@
+# Settings for cargo-mutants (https://mutants.rs). `mise install` installs it.
+# See "Mutation testing" in AGENTS.md for how to run it and read the results.
+
+# nextest runs each test binary's tests in parallel processes, which keeps a
+# mutant's test phase near the 2-3 s a clean run takes.
+test_tool = "nextest"

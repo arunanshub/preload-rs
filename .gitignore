@@ -2,3 +2,6 @@
 .env
 dev.db
 /release/
+
+# cargo-mutants output
+mutants.out*/
