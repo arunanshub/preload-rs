@@ -1,7 +1,7 @@
 #![forbid(unsafe_code)]
 
 use orchestrator::StateRepository;
-use orchestrator::domain::{MapKey, TOUCH_BLOCK, TouchedBlocks};
+use orchestrator::domain::{MapKey, MarkovState, TOUCH_BLOCK, TouchedBlocks};
 use orchestrator::persistence::{
     ExeMapRecord, ExeRecord, MapRecord, MarkovRecord, SNAPSHOT_SCHEMA_VERSION, SnapshotMeta,
     SqliteRepository, StateSnapshot, StoresSnapshot,
@@ -31,6 +31,7 @@ async fn sqlite_roundtrip_snapshot() {
                 path: PathBuf::from("/usr/bin/app"),
                 total_running_time: 42,
                 last_seen_time: Some(9),
+                running: true,
             }],
             maps: vec![
                 MapRecord {
@@ -56,9 +57,17 @@ async fn sqlite_roundtrip_snapshot() {
             markov_edges: vec![MarkovRecord {
                 exe_a: PathBuf::from("/usr/bin/app"),
                 exe_b: PathBuf::from("/usr/bin/app2"),
-                time_to_leave: [0.0; 4],
-                transition_prob: [[0.0; 4]; 4],
-                both_running_time: 0,
+                time_to_leave: [0.0, 1.5, 2.5, 3.5],
+                transition_prob: [
+                    [0.0, 0.25, 0.5, 0.25],
+                    [0.125, 0.0, 0.0, 0.875],
+                    [1.0, 0.0, 0.0, 0.0],
+                    [0.0, 0.5, 0.5, 0.0],
+                ],
+                both_running_time: 6,
+                state: Some(MarkovState::AOnly),
+                last_change_time: Some(8),
+                state_last_left: Some([1, 2, 3, 4]),
             }],
         },
     };
@@ -67,7 +76,10 @@ async fn sqlite_roundtrip_snapshot() {
     repo.save(&snapshot).await.unwrap();
     let loaded = repo.load().await.unwrap();
 
-    assert_eq!(loaded.state.exes.len(), 1);
+    assert_eq!(
+        loaded.state.exes, snapshot.state.exes,
+        "exes should load as saved"
+    );
     let maps = |snapshot: &StoresSnapshot| {
         let mut maps: Vec<_> = snapshot
             .state
@@ -89,16 +101,20 @@ async fn sqlite_roundtrip_snapshot() {
     };
     assert_eq!(maps(&loaded), maps(&snapshot), "maps should load as saved");
     assert_eq!(loaded.state.exe_maps.len(), 1);
-    assert_eq!(loaded.state.markov_edges.len(), 1);
+    assert_eq!(
+        loaded.state.markov_edges, snapshot.state.markov_edges,
+        "edges should load as saved, with their state and clocks"
+    );
     assert_eq!(loaded.state.model_time, 10);
     assert_eq!(loaded.state.last_accounting_time, 5);
     assert_eq!(loaded.meta.created_at, snapshot.meta.created_at);
 }
 
-// A database written by a version without touched blocks must still load,
-// with every map not yet sampled, so it is prefetched whole as before.
+// A database written by an older version must still load. What it lacks is
+// unknown: maps not yet sampled are prefetched whole, and edges without a
+// saved state or clock are rebuilt as older versions did.
 #[tokio::test]
-async fn a_database_from_before_touched_blocks_loads_with_none_known() {
+async fn a_database_from_an_older_version_loads_with_what_it_lacks_unknown() {
     let dir = tempdir().unwrap();
     let db_path = dir.path().join("state.db");
     {
@@ -112,7 +128,11 @@ async fn a_database_from_before_touched_blocks_loads_with_none_known() {
             .unwrap();
         sqlx::raw_sql(
             "INSERT INTO maps (path, offset, length, update_time) \
-             VALUES ('/usr/lib/libfoo.so', 0, 4096, 3)",
+             VALUES ('/usr/lib/libfoo.so', 0, 4096, 3); \
+             INSERT INTO exes (path, total_running_time, last_seen_time) \
+             VALUES ('/usr/bin/app', 40, 2), ('/usr/bin/app2', 20, 3); \
+             INSERT INTO markovs (exe_a, exe_b, time_to_leave, transition_prob, both_running_time) \
+             VALUES ('/usr/bin/app', '/usr/bin/app2', zeroblob(16), zeroblob(64), 10)",
         )
         .execute(&pool)
         .await
@@ -129,6 +149,22 @@ async fn a_database_from_before_touched_blocks_loads_with_none_known() {
         (&PathBuf::from("/usr/lib/libfoo.so"), 0, 4096, 3)
     );
     assert_eq!(map.touched, None, "an old map has no touched blocks yet");
+    assert!(
+        loaded.state.exes.iter().all(|exe| !exe.running),
+        "an old exe was not known to be running: {:?}",
+        loaded.state.exes
+    );
+    let edge = &loaded.state.markov_edges[0];
+    assert_eq!(
+        (
+            edge.both_running_time,
+            edge.state,
+            edge.last_change_time,
+            edge.state_last_left
+        ),
+        (10, None, None, None),
+        "an old edge has no saved state or clocks"
+    );
 }
 
 /// The permission bits of `path` in octal, as `ls -l` and `chmod` show them.

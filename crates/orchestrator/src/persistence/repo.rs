@@ -1,6 +1,6 @@
 #![forbid(unsafe_code)]
 
-use crate::domain::TouchedBlocks;
+use crate::domain::{MarkovState, TouchedBlocks};
 use crate::error::Error;
 use crate::persistence::{
     ExeMapRecord, ExeRecord, MapRecord, MarkovRecord, SNAPSHOT_SCHEMA_VERSION, SnapshotMeta,
@@ -124,10 +124,12 @@ impl SqliteRepository {
             let total_running_time = exe.total_running_time as i64;
             let last_seen_time = exe.last_seen_time.map(|v| v as i64);
             sqlx::query!(
-                "INSERT INTO exes (path, total_running_time, last_seen_time) VALUES (?, ?, ?)",
+                "INSERT INTO exes (path, total_running_time, last_seen_time, running) \
+                 VALUES (?, ?, ?, ?)",
                 path,
                 total_running_time,
-                last_seen_time
+                last_seen_time,
+                exe.running
             )
             .execute(&mut *tx)
             .await?;
@@ -180,14 +182,27 @@ impl SqliteRepository {
             let exe_a = markov.exe_a.to_string_lossy().to_string();
             let exe_b = markov.exe_b.to_string_lossy().to_string();
             let both_running_time = markov.both_running_time as i64;
+            let state = markov.state.map(|state| state.index() as i64);
+            let last_change_time = markov.last_change_time.map(|time| time as i64);
+            let state_last_left: Option<Vec<u8>> = markov
+                .state_last_left
+                .map(|times| {
+                    rkyv::to_bytes::<rkyv::rancor::Error>(&times)
+                        .map(Vec::from)
+                        .map_err(|err| Error::RkyvSerialize(err.to_string()))
+                })
+                .transpose()?;
             sqlx::query!(
-                "INSERT INTO markovs (exe_a, exe_b, time_to_leave, transition_prob, both_running_time) \
-                 VALUES (?, ?, ?, ?, ?)",
+                "INSERT INTO markovs (exe_a, exe_b, time_to_leave, transition_prob, both_running_time, \
+                 state, last_change_time, state_last_left) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
                 exe_a,
                 exe_b,
                 ttl,
                 tp,
-                both_running_time
+                both_running_time,
+                state,
+                last_change_time,
+                state_last_left
             )
             .execute(&mut *tx)
             .await?;
@@ -234,8 +249,8 @@ impl SqliteRepository {
         }
 
         let rows = sqlx::query!(
-            "SELECT path as \"path!\", total_running_time as \"total_running_time!\", last_seen_time \
-             FROM exes"
+            "SELECT path as \"path!\", total_running_time as \"total_running_time!\", last_seen_time, \
+             running as \"running!: bool\" FROM exes"
         )
             .fetch_all(&self.pool)
             .await?;
@@ -244,6 +259,7 @@ impl SqliteRepository {
                 path: PathBuf::from(row.path),
                 total_running_time: row.total_running_time as u64,
                 last_seen_time: row.last_seen_time.map(|v| v as u64),
+                running: row.running,
             });
         }
 
@@ -288,8 +304,8 @@ impl SqliteRepository {
 
         let rows = sqlx::query!(
             "SELECT exe_a as \"exe_a!\", exe_b as \"exe_b!\", time_to_leave as \"time_to_leave!\", \
-             transition_prob as \"transition_prob!\", both_running_time as \"both_running_time!\" \
-             FROM markovs"
+             transition_prob as \"transition_prob!\", both_running_time as \"both_running_time!\", \
+             state, last_change_time, state_last_left FROM markovs"
         )
         .fetch_all(&self.pool)
         .await?;
@@ -307,6 +323,15 @@ impl SqliteRepository {
                 time_to_leave,
                 transition_prob,
                 both_running_time: row.both_running_time as u64,
+                // A value that doesn't decode is rebuilt on restore, as for a
+                // state saved before preload kept it.
+                state: row
+                    .state
+                    .and_then(|state| MarkovState::from_index(usize::try_from(state).ok()?)),
+                last_change_time: row.last_change_time.map(|time| time as u64),
+                state_last_left: row.state_last_left.and_then(|bytes| {
+                    rkyv::from_bytes::<[u64; 4], rkyv::rancor::Error>(&bytes).ok()
+                }),
             });
         }
 

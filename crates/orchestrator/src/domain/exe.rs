@@ -8,7 +8,6 @@ pub struct Exe {
     pub total_running_time: u64,
     pub last_seen_time: Option<u64>,
     pub running: bool,
-    pub change_time: u64,
 }
 
 impl Exe {
@@ -18,7 +17,6 @@ impl Exe {
             total_running_time: 0,
             last_seen_time: None,
             running: false,
-            change_time: 0,
         }
     }
 }

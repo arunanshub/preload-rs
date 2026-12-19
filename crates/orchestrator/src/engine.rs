@@ -1,7 +1,7 @@
 #![forbid(unsafe_code)]
 
 use crate::clock::Clock;
-use crate::domain::{ExeKey, MapSegment, MarkovState, MemStat};
+use crate::domain::{ExeKey, MapSegment, MarkovEdge, MarkovState, MemStat};
 use crate::error::Error;
 use crate::metrics::{HitRateTotals, HitRateTracker, LaunchHit, ResidencyProbe};
 use crate::observation::{AdmissionPolicy, ModelDelta, ModelUpdater, ObservationEvent, Scanner};
@@ -365,6 +365,7 @@ impl PreloadEngine {
                 path: exe.key.path().clone(),
                 total_running_time: exe.total_running_time,
                 last_seen_time: exe.last_seen_time,
+                running: exe.running,
             });
         }
 
@@ -406,6 +407,9 @@ impl PreloadEngine {
                 time_to_leave: edge.time_to_leave,
                 transition_prob: edge.transition_prob,
                 both_running_time: edge.both_running_time,
+                state: Some(edge.state),
+                last_change_time: Some(edge.last_change_time),
+                state_last_left: Some(edge.state_last_left),
             });
         }
 
@@ -445,15 +449,17 @@ impl PreloadEngine {
             if let Some(exe_mut) = stores.exes.get_mut(exe_id) {
                 exe_mut.total_running_time = exe.total_running_time;
                 exe_mut.last_seen_time = exe.last_seen_time;
+                exe_mut.running = exe.running;
             }
         }
 
-        // Rebuild active set based on last_seen_time and window.
+        // Rebuild the active set: an exe stays in it for the active window
+        // after it was last seen, as if preload had not stopped.
         for (exe_id, exe) in stores.exes.iter() {
             if let Some(last_seen) = exe.last_seen_time
                 && stores.model_time.saturating_sub(last_seen) <= active_window
             {
-                stores.active.update([exe_id], stores.model_time);
+                stores.active.update([exe_id], last_seen);
             }
         }
 
@@ -482,15 +488,26 @@ impl PreloadEngine {
                 .exes
                 .id_by_key(&exe_b_key)
                 .ok_or_else(|| Error::ExeMissing(exe_b_key.path().clone()))?;
-            let state = MarkovState::Neither;
+            let running = |id| stores.exes.get(id).is_some_and(|exe| exe.running);
+            // A state saved before preload kept these fields: assume the edge
+            // has just entered the state its exes were saved in.
+            let now = stores.model_time;
+            let edge = MarkovEdge {
+                state: record
+                    .state
+                    .unwrap_or_else(|| MarkovState::from_running(running(a), running(b))),
+                last_change_time: record.last_change_time.unwrap_or(now),
+                state_last_left: record.state_last_left.unwrap_or([now; 4]),
+                time_to_leave: record.time_to_leave,
+                transition_prob: record.transition_prob,
+                both_running_time: record.both_running_time,
+            };
+            // The record is seen from `exe_a`, but ids are handed out afresh
+            // on every load, in whatever order the exes came back: the edge's
+            // first end may now be the other exe.
             let key = crate::stores::EdgeKey::new(a, b);
-            if stores.ensure_markov_edge(a, b, stores.model_time, state)
-                && let Some(edge) = stores.markov.get_mut(key)
-            {
-                edge.time_to_leave = record.time_to_leave;
-                edge.transition_prob = record.transition_prob;
-                edge.both_running_time = record.both_running_time;
-            }
+            let edge = if key.a() == a { edge } else { edge.mirrored() };
+            stores.markov.insert(key, edge);
         }
 
         let active = stores.active.exes();
@@ -503,6 +520,7 @@ impl PreloadEngine {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::domain::Exe;
     use crate::domain::{ExeKey, MapKey, MapSegment, MarkovState, MemStat};
     use crate::observation::{AdmissionDecision, AdmissionPolicy, CandidateExe, Completeness};
     use crate::observation::{ModelUpdater, Observation, ObservationEvent, Scanner};
@@ -512,8 +530,8 @@ mod tests {
     use crate::stores::EdgeKey;
     use async_trait::async_trait;
     use proptest::prelude::*;
-    use std::collections::{HashMap, HashSet};
-    use std::path::Path;
+    use std::collections::{BTreeMap, BTreeSet};
+    use std::path::{Path, PathBuf};
     use std::sync::Arc;
     use std::sync::atomic::{AtomicU32, Ordering};
     use std::time::Duration;
@@ -620,35 +638,97 @@ mod tests {
         }
     }
 
-    #[derive(Debug, Clone, Copy, PartialEq)]
-    struct EdgeData {
-        time_to_leave: [f32; 4],
-        transition_prob: [[f32; 4]; 4],
-        both_running_time: u64,
+    /// Exes, active exes, exe-map links and edges, keyed by path.
+    type ModelByPath = (
+        BTreeMap<PathBuf, Exe>,
+        BTreeSet<PathBuf>,
+        BTreeSet<(PathBuf, MapKey)>,
+        BTreeMap<(PathBuf, PathBuf), MarkovEdge>,
+    );
+
+    /// The model in `stores`, keyed by path instead of by id. Each edge is
+    /// seen from its smaller path, so stores that numbered the exes
+    /// differently compare equal when they hold the same model.
+    fn model_by_path(stores: &Stores) -> ModelByPath {
+        let path = |id| stores.exes.get(id).unwrap().key.path().clone();
+        let exes = stores
+            .exes
+            .iter()
+            .map(|(_, exe)| (exe.key.path().clone(), exe.clone()))
+            .collect();
+        let active = stores.active.exes().into_iter().map(path).collect();
+        let exe_maps = stores
+            .exes
+            .iter()
+            .flat_map(|(id, exe)| {
+                stores
+                    .exe_maps
+                    .maps_for_exe(id)
+                    .map(move |map| (exe.key.path().clone(), stores.maps.get(map).unwrap().key()))
+            })
+            .collect();
+        let edges = stores
+            .markov
+            .iter()
+            .map(|(key, edge)| {
+                let (a, b) = (path(key.a()), path(key.b()));
+                if a < b {
+                    ((a, b), edge.clone())
+                } else {
+                    // Spelled out rather than with `MarkovEdge::mirrored`,
+                    // which the restore under test uses: swap "only A runs"
+                    // (1) and "only B runs" (2).
+                    let at = [0, 2, 1, 3];
+                    let seen_from_b = MarkovEdge {
+                        state: MarkovState::from_index(at[edge.state.index()]).unwrap(),
+                        last_change_time: edge.last_change_time,
+                        state_last_left: at.map(|s| edge.state_last_left[s]),
+                        time_to_leave: at.map(|s| edge.time_to_leave[s]),
+                        transition_prob: at.map(|from| at.map(|to| edge.transition_prob[from][to])),
+                        both_running_time: edge.both_running_time,
+                    };
+                    ((b, a), seen_from_b)
+                }
+            })
+            .collect();
+        (exes, active, exe_maps, edges)
     }
 
     proptest! {
+        // A restart must carry on with the model preload had. The snapshot's
+        // exes may come back in any order (SQL gives no order without ORDER
+        // BY), which hands out ids in a new order and can swap an edge's ends.
         #[test]
-        fn snapshot_roundtrip_preserves_keys(
-            exe_count in 0usize..8,
+        fn restoring_a_snapshot_rebuilds_the_same_model(
+            exes in prop::collection::vec((any::<bool>(), prop::option::of(0u64..1_000), 0u64..1_000), 0..8),
             map_count in 0usize..8,
             attachments in prop::collection::vec((0u8..16, 0u8..16), 0..30),
             edges in prop::collection::vec(edge_strategy(), 0..20),
-            model_time in 0u64..1_000,
+            rotate in 0usize..8,
+            reverse in any::<bool>(),
         ) {
+            let model_time = 1_000;
+            let active_window = 600;
             let mut stores = Stores {
                 model_time,
-                last_accounting_time: model_time,
+                last_accounting_time: model_time - 20,
                 ..Default::default()
             };
 
-            let exe_ids: Vec<_> = (0..exe_count)
-                .map(|i| {
+            let exe_ids: Vec<_> = exes
+                .iter()
+                .enumerate()
+                .map(|(i, &(running, last_seen, total))| {
                     let id = stores.ensure_exe(ExeKey::new(format!("/exe/{i}")));
-                    if let Some(exe) = stores.exes.get_mut(id) {
-                        exe.last_seen_time = Some(model_time);
-                        exe.total_running_time = (i as u64) * 10;
-                        exe.running = i % 2 == 0;
+                    let exe = stores.exes.get_mut(id).unwrap();
+                    exe.running = running;
+                    exe.last_seen_time = last_seen;
+                    exe.total_running_time = total;
+                    // As the updater keeps it: active since last seen.
+                    if let Some(seen) = last_seen
+                        && model_time - seen <= active_window
+                    {
+                        stores.active.update([id], seen);
                     }
                     id
                 })
@@ -664,125 +744,41 @@ mod tests {
                     ))
                 })
                 .collect();
-
             if !exe_ids.is_empty() && !map_ids.is_empty() {
                 for (e, m) in attachments {
-                    let exe = exe_ids[e as usize % exe_ids.len()];
-                    let map = map_ids[m as usize % map_ids.len()];
-                    stores.attach_map(exe, map);
+                    stores.attach_map(
+                        exe_ids[e as usize % exe_ids.len()],
+                        map_ids[m as usize % map_ids.len()],
+                    );
                 }
             }
 
-            if exe_ids.len() >= 2 {
-                for (a_idx, b_idx, ttl, tp, both_time) in edges {
-                    let a = exe_ids[a_idx as usize % exe_ids.len()];
-                    let b = exe_ids[b_idx as usize % exe_ids.len()];
-                    if a == b {
-                        continue;
-                    }
-                    let state = MarkovState::Neither;
-                    stores.ensure_markov_edge(a, b, model_time, state);
-                    if let Some(edge) = stores.markov.get_mut(EdgeKey::new(a, b)) {
-                        edge.time_to_leave = ttl;
-                        edge.transition_prob = tp;
-                        edge.both_running_time = both_time;
-                    }
+            let active = stores.active.exes();
+            for (a, b, edge) in edges {
+                if exe_ids.len() < 2 {
+                    break;
+                }
+                let a = exe_ids[a as usize % exe_ids.len()];
+                let b = exe_ids[b as usize % exe_ids.len()];
+                // Only edges between active exes survive a scan.
+                if a != b && active.contains(&a) && active.contains(&b) {
+                    stores.markov.insert(EdgeKey::new(a, b), edge);
                 }
             }
 
-            let snapshot = PreloadEngine::snapshot_from_stores(&stores);
-            let restored = PreloadEngine::stores_from_snapshot(snapshot.clone(), 1_000_000)
-                .expect("rehydrate failed");
-
-            let exe_set: HashSet<_> = snapshot
-                .state
-                .exes
-                .iter()
-                .map(|exe| exe.path.clone())
-                .collect();
-            let map_set: HashSet<_> = snapshot
-                .state
-                .maps
-                .iter()
-                .map(|map| MapKey::new(map.path.clone(), map.offset, map.length))
-                .collect();
-            let exe_map_set: HashSet<_> = snapshot
-                .state
-                .exe_maps
-                .iter()
-                .map(|record| (record.exe_path.clone(), record.map_key.clone()))
-                .collect();
-            let mut markov_map: HashMap<(std::path::PathBuf, std::path::PathBuf), EdgeData> =
-                HashMap::new();
-            for record in snapshot.state.markov_edges.iter() {
-                let key = (record.exe_a.clone(), record.exe_b.clone());
-                markov_map.insert(
-                    key,
-                    EdgeData {
-                        time_to_leave: record.time_to_leave,
-                        transition_prob: record.transition_prob,
-                        both_running_time: record.both_running_time,
-                    },
-                );
+            let mut snapshot = PreloadEngine::snapshot_from_stores(&stores);
+            let order = &mut snapshot.state.exes;
+            let len = order.len().max(1);
+            order.rotate_left(rotate % len);
+            if reverse {
+                order.reverse();
             }
+            let restored = PreloadEngine::stores_from_snapshot(snapshot, active_window)
+                .expect("a snapshot of valid stores loads");
 
-            let restored_exes: HashSet<_> = restored
-                .exes
-                .iter()
-                .map(|(_, exe)| exe.key.path().clone())
-                .collect();
-            let restored_maps: HashSet<_> = restored
-                .maps
-                .iter()
-                .map(|(_, map)| map.key())
-                .collect();
-
-            prop_assert_eq!(restored_exes, exe_set);
-            prop_assert_eq!(restored_maps, map_set);
-
-            let restored_exe_maps: HashSet<_> = restored
-                .exes
-                .iter()
-                .flat_map(|(exe_id, exe)| {
-                    restored
-                        .exe_maps
-                        .maps_for_exe(exe_id)
-                        .filter_map(|map_id| restored.maps.get(map_id))
-                        .map(move |map| (exe.key.path().clone(), map.key()))
-                })
-                .collect();
-
-            prop_assert_eq!(restored_exe_maps, exe_map_set);
-
-            let restored_edges: HashMap<(std::path::PathBuf, std::path::PathBuf), EdgeData> =
-                restored
-                    .markov
-                    .iter()
-                    .filter_map(|(key, edge)| {
-                        let a = restored.exes.get(key.a())?.key.path().clone();
-                        let b = restored.exes.get(key.b())?.key.path().clone();
-                        Some((
-                            (a, b),
-                    EdgeData {
-                        time_to_leave: edge.time_to_leave,
-                        transition_prob: edge.transition_prob,
-                        both_running_time: edge.both_running_time,
-                    },
-                ))
-            })
-            .collect();
-
-            let original_keys: HashSet<_> = markov_map.keys().cloned().collect();
-            let restored_keys: HashSet<_> = restored_edges.keys().cloned().collect();
-            prop_assert_eq!(restored_keys, original_keys);
-
-            for (key, original) in markov_map {
-                if let Some(restored_record) = restored_edges.get(&key) {
-                    prop_assert_eq!(original.time_to_leave, restored_record.time_to_leave);
-                    prop_assert_eq!(original.transition_prob, restored_record.transition_prob);
-                    prop_assert_eq!(original.both_running_time, restored_record.both_running_time);
-                }
-            }
+            prop_assert_eq!(model_by_path(&restored), model_by_path(&stores));
+            prop_assert_eq!(restored.model_time, stores.model_time);
+            prop_assert_eq!(restored.last_accounting_time, stores.last_accounting_time);
         }
     }
 
@@ -871,13 +867,78 @@ mod tests {
         assert_eq!(prefetcher_hits.load(Ordering::SeqCst), 2);
     }
 
-    fn edge_strategy() -> impl Strategy<Value = (u8, u8, [f32; 4], [[f32; 4]; 4], u64)> {
+    // A database from before edges kept their state and clocks must load as
+    // it did then: each edge in the state its exes were saved in, with its
+    // clocks at the moment of loading.
+    #[test]
+    fn an_edge_saved_without_its_state_starts_where_its_exes_were() {
+        let exe = |path: &str, running| ExeRecord {
+            path: path.into(),
+            total_running_time: 30,
+            last_seen_time: Some(90),
+            running,
+        };
+        let snapshot = StoresSnapshot {
+            meta: SnapshotMeta {
+                schema_version: SNAPSHOT_SCHEMA_VERSION,
+                app_version: None,
+                created_at: None,
+            },
+            state: StateSnapshot {
+                model_time: 100,
+                last_accounting_time: 80,
+                exes: vec![exe("/bin/b", false), exe("/bin/a", true)],
+                maps: Vec::new(),
+                exe_maps: Vec::new(),
+                markov_edges: vec![MarkovRecord {
+                    exe_a: "/bin/a".into(),
+                    exe_b: "/bin/b".into(),
+                    time_to_leave: [1.0, 2.0, 3.0, 4.0],
+                    transition_prob: [[0.5; 4]; 4],
+                    both_running_time: 7,
+                    state: None,
+                    last_change_time: None,
+                    state_last_left: None,
+                }],
+            },
+        };
+
+        let stores = PreloadEngine::stores_from_snapshot(snapshot, 1_000).unwrap();
+
+        let (key, edge) = stores.markov.iter().next().expect("the edge loads");
+        let first = stores.exes.get(key.a()).unwrap().key.path();
+        // "/bin/b" was loaded first, so it is the edge's first end.
+        assert_eq!(first, Path::new("/bin/b"));
+        assert_eq!(
+            (edge.state, edge.last_change_time, edge.state_last_left),
+            (MarkovState::BOnly, 100, [100; 4]),
+            "only /bin/a was running, and the clocks start at the load"
+        );
+    }
+
+    fn edge_strategy() -> impl Strategy<Value = (u8, u8, MarkovEdge)> {
         (
             0u8..16,
             0u8..16,
+            0usize..4,
+            0u64..1_000,
+            prop::array::uniform4(0u64..1_000),
             prop::array::uniform4(0f32..100f32),
             prop::array::uniform4(prop::array::uniform4(0f32..1f32)),
             0u64..10_000,
         )
+            .prop_map(
+                |(a, b, state, last_change_time, state_last_left, ttl, tp, both)| {
+                    let edge = MarkovEdge {
+                        state: MarkovState::from_index(state).unwrap(),
+                        last_change_time,
+                        state_last_left,
+                        time_to_leave: ttl,
+                        transition_prob: tp,
+                        both_running_time: both,
+                    };
+                    (a, b, edge)
+                },
+            )
     }
 }

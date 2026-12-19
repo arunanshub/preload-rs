@@ -148,7 +148,6 @@ impl ModelUpdater for DefaultModelUpdater {
             if let Some(exe_mut) = stores.exes.get_mut(exe_id) {
                 let is_running = running_paths.contains(exe_mut.key.path());
                 if exe_mut.running != is_running {
-                    exe_mut.change_time = now;
                     if is_running {
                         delta.running_now.push(exe_mut.key.clone());
                     } else {
