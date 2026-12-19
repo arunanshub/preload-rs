@@ -4,6 +4,8 @@
 # nextest runs each test binary's tests in parallel processes, which keeps a
 # mutant's test phase near the 2-3 s a clean run takes.
 test_tool = "nextest"
+# Stop at the first failing test, and stop hung ones (.config/nextest.toml).
+additional_cargo_test_args = ["--profile=mutants"]
 
 # The crates test each other: orchestrator tests exercise config defaults and
 # loading, and the CLI's signal test drives the engine's control events. Run
