@@ -99,12 +99,18 @@ impl PrefetchPlanner for GreedyPrefetchPlanner {
             let Some(map) = stores.maps.get(map_id) else {
                 continue;
             };
-            let map_kb = Self::kb(map.length);
+            // Only the parts of the map that apps touched cost memory. A map
+            // they touched none of has nothing to prefetch.
+            let bytes = map.needed_bytes();
+            if bytes == 0 {
+                continue;
+            }
+            let map_kb = Self::kb(bytes);
             if map_kb > budget_kb {
                 continue;
             }
             budget_kb = budget_kb.saturating_sub(map_kb);
-            total_bytes = total_bytes.saturating_add(map.length);
+            total_bytes = total_bytes.saturating_add(bytes);
             selected.push(SelectedMap {
                 id: map_id,
                 score,

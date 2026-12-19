@@ -1,7 +1,7 @@
 #![forbid(unsafe_code)]
 
 use config::Config;
-use orchestrator::domain::{MapSegment, MemStat};
+use orchestrator::domain::{MapKey, MapSegment, MemStat, TOUCH_BLOCK, TouchedBlocks};
 use orchestrator::error::Error;
 use orchestrator::observation::{Observation, ObservationEvent, ScanWarning, Scanner};
 use orchestrator::replay::{
@@ -81,10 +81,18 @@ fn line_types(trace: &[u8]) -> Vec<String> {
 /// Generates observations shaped as the scanner makes them, from a few exes
 /// and files so that sets of maps repeat across processes and scans.
 fn observations() -> impl Strategy<Value = Vec<Observation>> {
-    let map = (0..4usize, 0..3u64, 1..3u64).prop_map(|(file, offset, length)| {
+    let map = (0..4usize, 0..3u64, 1..40u64).prop_map(|(file, offset, length)| {
         (format!("/lib/{file}.so"), offset * 4096, length * 4096)
     });
-    let proc = (0..3usize, any::<u32>(), prop::collection::vec(map, 0..4));
+    // Blocks some process touched in one of its maps: the map is picked by
+    // index, and blocks past its end are dropped.
+    let touched = (any::<usize>(), prop::collection::btree_set(0..3u64, 0..3));
+    let proc = (
+        0..3usize,
+        any::<u32>(),
+        prop::collection::vec(map, 0..4),
+        prop::collection::vec(touched, 0..3),
+    );
     let warning = (any::<u32>(), "[a-z ]{0,8}")
         .prop_map(|(pid, reason)| ScanWarning::MapScanFailed { pid, reason });
     let mem =
@@ -105,16 +113,33 @@ fn observations() -> impl Strategy<Value = Vec<Observation>> {
     )
         .prop_map(|(time, scan_id, procs, mem, warnings)| {
             let mut events = vec![ObservationEvent::ObsBegin { time, scan_id }];
-            for (exe, pid, maps) in procs {
+            for (exe, pid, maps, touched) in procs {
                 let exe = PathBuf::from(format!("/bin/{exe}"));
                 events.push(ObservationEvent::ExeSeen {
                     path: exe.clone(),
                     pid,
                 });
-                for (path, offset, length) in maps {
+                for (path, offset, length) in &maps {
                     events.push(ObservationEvent::MapSeen {
                         exe_path: exe.clone(),
-                        map: MapSegment::new(path, offset, length, time),
+                        map: MapSegment::new(path, *offset, *length, time),
+                    });
+                }
+                for (index, blocks) in touched {
+                    if maps.is_empty() {
+                        break;
+                    }
+                    let (path, offset, length) = &maps[index % maps.len()];
+                    let mut touched = TouchedBlocks::default();
+                    for block in blocks
+                        .into_iter()
+                        .filter(|block| block * TOUCH_BLOCK < *length)
+                    {
+                        touched.insert(block);
+                    }
+                    events.push(ObservationEvent::MapTouched {
+                        map: MapKey::new(path, *offset, *length),
+                        blocks: touched,
                     });
                 }
             }
@@ -203,6 +228,10 @@ fn the_writer_refuses_observations_it_could_not_replay() {
         map: MapSegment::new("/lib/libc.so", 0, 4096, time),
     };
     let mem = ObservationEvent::MemStat { mem: MEM };
+    let touched = |offset| ObservationEvent::MapTouched {
+        map: MapKey::new("/lib/libc.so", offset, 4096),
+        blocks: TouchedBlocks::default(),
+    };
     let cases = [
         ("no ObsBegin event", vec![end.clone()]),
         ("no ObsEnd event", vec![begin.clone()]),
@@ -255,7 +284,37 @@ fn the_writer_refuses_observations_it_could_not_replay() {
         ),
         (
             "a map not stamped with the scan time",
-            vec![begin.clone(), exe, map("/usr/bin/vim", 0), end],
+            vec![
+                begin.clone(),
+                exe.clone(),
+                map("/usr/bin/vim", 0),
+                end.clone(),
+            ],
+        ),
+        (
+            "a touched map before any exe",
+            vec![begin.clone(), touched(0), end.clone()],
+        ),
+        (
+            "a touched map its process did not map",
+            vec![
+                begin.clone(),
+                exe.clone(),
+                map("/usr/bin/vim", 20),
+                touched(4096),
+                end.clone(),
+            ],
+        ),
+        (
+            "a map after a touched map",
+            vec![
+                begin.clone(),
+                exe,
+                map("/usr/bin/vim", 20),
+                touched(0),
+                map("/usr/bin/vim", 20),
+                end,
+            ],
         ),
     ];
 
@@ -289,8 +348,8 @@ fn the_reader_rejects_a_trace_it_cannot_replay_exactly() {
             "invalid trace: line 1: the trace does not start with a header",
         ),
         (
-            r#"{"type":"header","format":"preload-rs trace","version":2}"#.to_owned(),
-            r#"invalid trace: line 1: unsupported trace format "preload-rs trace" version 2"#,
+            r#"{"type":"header","format":"preload-rs trace","version":3}"#.to_owned(),
+            r#"invalid trace: line 1: unsupported trace format "preload-rs trace" version 3"#,
         ),
         (
             r#"{"type":"header","format":"other","version":1}"#.to_owned(),
@@ -304,6 +363,15 @@ fn the_reader_rejects_a_trace_it_cannot_replay_exactly() {
         (
             format!("{header}\n{maps}\n{header}\n{scan}\n"),
             "invalid trace: line 4: no maps with id 0",
+        ),
+        // A run of blocks longer than its map would make the reader allocate
+        // whatever the trace asks for.
+        (
+            format!(
+                "{header}\n{maps}\n{}\n",
+                r#"{"type":"scan","time":20,"scan_id":1,"procs":[{"exe":"/usr/bin/vim","pid":7,"maps":0,"touched":[{"path":"/usr/bin/vim","offset":0,"length":65536,"blocks":[[0,2]]}]}],"mem":null,"warnings":[]}"#
+            ),
+            r#"invalid trace: line 3: touched blocks past the end of "/usr/bin/vim" at offset 0"#,
         ),
     ];
 
@@ -443,36 +511,61 @@ fn recording_stops_after_a_failed_write_and_scanning_goes_on() {
     );
 }
 
-// A replay scores launches against the last plan, so the cache must forget
-// what earlier plans held, and the prefetch report must say what was planned.
+// A replay scores launches against the last plan, so the cache must hold
+// exactly what that plan reads (the touched parts of a map, or all of it) and
+// forget earlier plans, and the prefetch report must say what was planned.
 #[tokio::test]
 async fn the_simulated_cache_holds_exactly_the_last_plan() {
     let mut stores = Stores::default();
     let vim = stores.ensure_map(MapSegment::new("/usr/bin/vim", 0, 4096, 0));
     let libc = stores.ensure_map(MapSegment::new("/lib/libc.so", 4096, 8192, 0));
+    // Two more maps of libc: one overlapping the first, one after a gap.
+    let libc_head = stores.ensure_map(MapSegment::new("/lib/libc.so", 0, 8192, 0));
+    let libc_tail = stores.ensure_map(MapSegment::new("/lib/libc.so", 16384, 4096, 0));
+    let mut chrome = MapSegment::new("/opt/chrome", 1 << 20, 4 * TOUCH_BLOCK, 0);
+    chrome.touched = TouchedBlocks::from_runs(&[(1, 2)], 4 * TOUCH_BLOCK);
+    let chrome = stores.ensure_map(chrome);
     let cache = SimulatedCache::default();
 
     let report = cache
         .execute(
             &PrefetchPlan {
-                maps: vec![vim, libc],
-                total_bytes: 12288,
+                maps: vec![vim, libc, libc_head, libc_tail, chrome],
+                total_bytes: 12288 + 2 * TOUCH_BLOCK,
                 budget_bytes: 1 << 20,
             },
             &stores,
         )
         .await;
-    assert_eq!((report.num_maps, report.total_bytes), (2, 12288));
+    assert_eq!(
+        (report.num_maps, report.total_bytes),
+        (5, 12288 + 2 * TOUCH_BLOCK)
+    );
     assert!(report.failures.is_empty());
     assert_eq!(
         cache
             .resident_bytes(
                 "/lib/libc.so".as_ref(),
-                &[(4096, 8192), (0, 8192), (4096, 4096)]
+                &[(4096, 8192), (8192, 8192), (12288, 4096), (0, 20480)]
             )
             .unwrap(),
-        vec![8192, 0, 0],
-        "only the exact planned range should be resident"
+        vec![8192, 4096, 0, 16384],
+        "a range should count the bytes of it the plan covered: overlapping maps \
+         once, and the gap between maps not at all"
+    );
+    let base = 1 << 20;
+    assert_eq!(
+        cache
+            .resident_bytes(
+                "/opt/chrome".as_ref(),
+                &[
+                    (base, 4 * TOUCH_BLOCK),
+                    (base + TOUCH_BLOCK, 2 * TOUCH_BLOCK)
+                ]
+            )
+            .unwrap(),
+        vec![2 * TOUCH_BLOCK, 2 * TOUCH_BLOCK],
+        "only the touched blocks of a map should be resident"
     );
 
     cache

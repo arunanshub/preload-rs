@@ -1,6 +1,6 @@
 #![forbid(unsafe_code)]
 
-use crate::domain::MapKey;
+use crate::domain::{MapKey, TouchedBlocks};
 use std::path::PathBuf;
 use std::time::SystemTime;
 
@@ -42,6 +42,7 @@ pub struct MapRecord {
     pub offset: u64,
     pub length: u64,
     pub update_time: u64,
+    pub touched: Option<TouchedBlocks>,
 }
 
 #[derive(Debug, Clone)]

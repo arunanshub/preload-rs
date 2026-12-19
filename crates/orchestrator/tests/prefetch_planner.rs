@@ -1,7 +1,7 @@
 #![forbid(unsafe_code)]
 
 use config::{Config, MemoryPolicy, SortStrategy};
-use orchestrator::domain::{MapSegment, MemStat};
+use orchestrator::domain::{MapSegment, MemStat, TOUCH_BLOCK, TouchedBlocks};
 use orchestrator::prediction::Prediction;
 use orchestrator::prefetch::GreedyPrefetchPlanner;
 use orchestrator::prefetch::PrefetchPlanner;
@@ -49,6 +49,55 @@ fn planner_selects_maps_within_budget() {
     assert!(!plan.maps.contains(&map_b));
     assert_eq!(plan.total_bytes, 2048 + 1024);
     assert_eq!(plan.budget_bytes, 3 * 1024);
+}
+
+// Apps map far more than they read: Chromium touched 126 MiB of its
+// 295 MiB binary. Charging the budget for only what apps touched lets the
+// same memory hold more apps, and a map they touched none of costs nothing.
+#[test]
+fn the_budget_pays_only_for_the_blocks_apps_touched() {
+    const KIB: u64 = 1024;
+    let mut config = Config::default();
+    config.model.memory = MemoryPolicy {
+        memtotal: 0,
+        memfree: 100,
+        memcached: 0,
+        memavailable: 0,
+    };
+    config.system.sortstrategy = SortStrategy::None;
+    let planner = GreedyPrefetchPlanner::new(&config);
+    let mut stores = Stores::default();
+
+    let mut big = MapSegment::new("/big", 0, 1024 * KIB, 0);
+    big.touched = TouchedBlocks::from_runs(&[(0, 1), (15, 1)], big.length);
+    let big = stores.ensure_map(big);
+    let unknown = stores.ensure_map(MapSegment::new("/unknown", 0, 512 * KIB, 0));
+    let mut idle = MapSegment::new("/idle", 0, 1024 * KIB, 0);
+    idle.touched = Some(TouchedBlocks::default());
+    let idle = stores.ensure_map(idle);
+
+    let mut prediction = Prediction::default();
+    prediction.map_scores.insert(idle, 0.95);
+    prediction.map_scores.insert(big, 0.9);
+    prediction.map_scores.insert(unknown, 0.8);
+    let mem = MemStat {
+        total: 0,
+        free: 700,
+        cached: 0,
+        available: 0,
+        pagein: 0,
+        pageout: 0,
+    };
+
+    let plan = planner.plan(&prediction, &stores, &mem);
+
+    assert_eq!(
+        plan.maps,
+        vec![big, unknown],
+        "the 1 MiB map costs its two touched blocks, so the unsampled map fits beside it; \
+         the map nobody touched is left out"
+    );
+    assert_eq!(plan.total_bytes, 2 * TOUCH_BLOCK + 512 * KIB);
 }
 
 #[test]

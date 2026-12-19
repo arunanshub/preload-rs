@@ -73,18 +73,26 @@ impl PosixFadvisePrefetcher {
         self
     }
 
+    /// Advise the `(offset, length)` ranges of the file at `path`.
     async fn prefetch(
         path: PathBuf,
-        offset: i64,
-        length: i64,
+        ranges: Vec<(i64, i64)>,
         pacer: Option<&Pacer>,
     ) -> io::Result<Outcome> {
         let file = Arc::new(blocking(move || crate::files::open_quietly(&path)).await?);
         let Some(pacer) = pacer else {
-            blocking(move || advise(&file, offset, length)).await?;
+            blocking(move || {
+                ranges
+                    .into_iter()
+                    .try_for_each(|(offset, length)| advise(&file, offset, length))
+            })
+            .await?;
             return Ok(Outcome::Read);
         };
-        for (batch_offset, batch_length) in chunks(offset, length, PACED_BATCH) {
+        let batches = ranges
+            .into_iter()
+            .flat_map(|(offset, length)| chunks(offset, length, PACED_BATCH));
+        for (batch_offset, batch_length) in batches {
             let batch_file = Arc::clone(&file);
             let cost =
                 blocking(move || Ok(uncached_bytes(&batch_file, batch_offset, batch_length)))
@@ -213,25 +221,26 @@ impl Prefetcher for PosixFadvisePrefetcher {
         let mut report = PrefetchReport::default();
 
         let concurrency = self.concurrency.max(1);
-        let tasks: Vec<(crate::domain::MapKey, PathBuf, i64, i64)> = plan
+        type Task = (crate::domain::MapKey, PathBuf, Vec<(i64, i64)>);
+        let tasks: Vec<Task> = plan
             .maps
             .iter()
             .filter_map(|map_id| {
                 let map = stores.maps.get(*map_id)?;
-                Some((
-                    map.key(),
-                    map.path.clone(),
-                    map.offset as i64,
-                    map.length as i64,
-                ))
+                let ranges = map
+                    .needed_ranges()
+                    .into_iter()
+                    .map(|(offset, length)| (offset as i64, length as i64))
+                    .collect();
+                Some((map.key(), map.path.clone(), ranges))
             })
             .collect();
 
         let pacer = self.pacing.as_ref().map(Pacer::new);
         let pacer = pacer.as_ref();
         let mut results = stream::iter(tasks)
-            .map(|(map_key, path, offset, length)| async move {
-                (map_key, Self::prefetch(path, offset, length, pacer).await)
+            .map(|(map_key, path, ranges)| async move {
+                (map_key, Self::prefetch(path, ranges, pacer).await)
             })
             // Build the buffer once: rebuilding it per item started up to
             // `concurrency` tasks, kept one result and detached the rest.

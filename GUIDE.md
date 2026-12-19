@@ -127,9 +127,20 @@ because the page cache fills almost all free memory.
   when it starts (default `true`). After each prefetch, preload checks which
   pages of every known app that is not running are in the page cache. When
   one of those apps starts, it logs `app started` with `mapped_bytes` and
-  `resident_bytes`; SIGUSR1 logs the totals. It needs Linux 6.5 or newer
+  `resident_bytes`; SIGUSR1 logs the totals. `mapped_bytes` counts the parts
+  of each map the app was seen to touch (see `touched_scan_cycles`), or the
+  whole map before preload has sampled it. It needs Linux 6.5 or newer
   (`cachestat(2)`) and turns itself off on older kernels. Apps that start for
   the first time are not counted, since the model knew none of their files.
+- `touched_scan_cycles`: How often, in cycles, preload checks which parts of
+  their mapped files running apps have touched (default `15`, about 5
+  minutes). Apps map far more than they read: Chromium touched 126 MiB of its
+  295 MiB binary in our tests. preload samples each process when it first
+  sees it and then every this many cycles, keeps every 64 KiB block any
+  sample saw, and prefetches and budgets only those blocks. A map it hasn't
+  sampled yet is prefetched whole. It reads `/proc/<pid>/pagemap`, 8 bytes
+  per page, and at most 8 MiB of it per scan. `0` stops sampling; blocks
+  learned earlier stay in use until the map is forgotten.
 
 ### `[persistence]`
 
@@ -174,8 +185,10 @@ because the page cache fills almost all free memory.
   predictor and planner, not what the kernel cached by itself.
 
   The trace is a JSON-lines file: one line per scan naming the running
-  processes, plus a line for each set of maps the segment has not seen yet,
-  so maps that do not change are written once. It lists every program you ran
+  processes and the blocks of their maps they had touched when sampled, plus
+  a line for each set of maps the segment has not seen yet, so maps that do
+  not change are written once. Traces from older versions, without touched
+  blocks, still replay; their maps count whole. It lists every program you ran
   and every file they mapped, so preload creates it readable only by its
   owner; treat it as private. Recording appends a new segment each time the
   daemon starts. If a write fails, as on a full disk, recording stops and
@@ -188,9 +201,17 @@ because the page cache fills almost all free memory.
 - **Prefetching uses disk I/O:** it can increase I/O load on slow disks. Tune
   `prefetch_rate`, `prefetch_concurrency` and memory budget to fit your system.
 - **Private state:** the state database lists every program each user ran
-  and when, so preload creates it (and its `-wal` and `-shm` files) readable
-  only by its owner, and narrows a database that an older version left
-  world-readable.
+  and when, and which parts of each file those programs read, so preload
+  creates it (and its `-wal` and `-shm` files) readable only by its owner,
+  and narrows a database that an older version left world-readable.
+- **Reading other users' apps:** to learn which parts of a file an app
+  touched, preload reads `/proc/<pid>/pagemap`. The kernel opens it only for
+  a reader allowed to inspect the process (a `PTRACE_MODE_READ` check):
+  normally the same user, or root. preload reads only the "present" bit;
+  the kernel hides physical page numbers from readers without
+  `CAP_SYS_ADMIN`, and preload doesn't need them. Run as root, preload
+  learns every app; run as a user, it learns that user's apps and logs one
+  warning for the rest, which it prefetches whole.
 - **Permissions:** prefetch uses `posix_fadvise` on files; lack of permission can
   cause warnings but should not crash the daemon.
 

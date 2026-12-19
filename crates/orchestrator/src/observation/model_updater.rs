@@ -54,6 +54,7 @@ impl ModelUpdater for DefaultModelUpdater {
     ) -> Result<ModelDelta, Error> {
         let mut candidates: HashMap<std::path::PathBuf, CandidateExe> = HashMap::new();
         let mut running_paths: HashSet<std::path::PathBuf> = HashSet::new();
+        let mut touched = Vec::new();
         let mut now = stores.model_time;
 
         for event in observation {
@@ -78,6 +79,7 @@ impl ModelUpdater for DefaultModelUpdater {
                         candidate.rejected_maps.push(map.path.clone());
                     }
                 }
+                ObservationEvent::MapTouched { map, blocks } => touched.push((map, blocks)),
                 ObservationEvent::MemStat { .. } => {}
                 ObservationEvent::ObsEnd { .. } => {}
             }
@@ -123,6 +125,20 @@ impl ModelUpdater for DefaultModelUpdater {
                         active_exe_ids.insert(exe_id);
                     }
                 }
+            }
+        }
+
+        // Only after admission: a map seen for the first time in this scan
+        // is in the store by now. Maps that were not admitted are ignored.
+        for (key, blocks) in touched {
+            if let Some(map) = stores
+                .maps
+                .id_by_key(key)
+                .and_then(|id| stores.maps.get_mut(id))
+            {
+                map.touched
+                    .get_or_insert_with(Default::default)
+                    .union_with(blocks);
             }
         }
 

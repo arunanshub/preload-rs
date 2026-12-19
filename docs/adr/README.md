@@ -31,6 +31,7 @@ them to learn why preload-rs works the way it does before you change it.
 | [0004](0004-measure-hit-rate.md) | Measure how much of each app is in memory when it starts | #318 |
 | [0005](0005-record-and-replay.md) | Record real usage and replay it through the model | #319 |
 | [0006](0006-paced-prefetch.md) | Read prefetched files at a steady pace | #320 |
+| [0007](0007-touched-ranges.md) | Prefetch only the parts of files that apps touch | #325 |
 
 ## Adding a record
 

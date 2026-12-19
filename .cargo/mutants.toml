@@ -45,6 +45,16 @@ exclude_re = [
     "replace != with == in PreloadEngine::apply_reload",
     # When a tick takes exactly one cycle, the loop sleeps for zero either way.
     "replace < with <= in PreloadEngine::run_until",
+    # Decides only whether to log that pagemap is unreadable, once.
+    "replace && with \\|\\| in TouchSampling::sample",
+    "delete ! in TouchSampling::sample",
+    # Only decides whether the warning above says "permission denied".
+    "is_permission_denied",
+    # Whether a map of exactly the per-scan budget is sampled: 4 GiB with
+    # 4 KiB pages, and a test can't map exactly that much cheaply.
+    "replace > with >= in TouchSampling::sample",
+    # Resizing a bitmap to the length it already has changes nothing.
+    "replace > with >= in TouchedBlocks::union_with",
     # Whether an exe last seen exactly one active window ago is still active.
     # Only a property test that happens to hit that second could tell.
     "replace > with >= in ActiveSet::prune",

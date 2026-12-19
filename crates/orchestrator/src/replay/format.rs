@@ -9,13 +9,17 @@
 //! maps. Every `header` line starts a new segment whose ids are its own, so a
 //! daemon that restarts can append to the same file.
 //!
+//! A process the scanner sampled for touched pages also lists, under
+//! `touched`, the blocks of each map it had touched, as runs of
+//! `[first block, count]`. Version 1 traces have no `touched` lists.
+//!
 //! ```text
-//! {"type":"header","format":"preload-rs trace","version":1}
+//! {"type":"header","format":"preload-rs trace","version":2}
 //! {"type":"maps","id":0,"maps":[{"path":"/usr/bin/vim","offset":0,"length":4096}]}
-//! {"type":"scan","time":20,"scan_id":1,"procs":[{"exe":"/usr/bin/vim","pid":7,"maps":0}],"mem":null,"warnings":[]}
+//! {"type":"scan","time":20,"scan_id":1,"procs":[{"exe":"/usr/bin/vim","pid":7,"maps":0,"touched":[{"path":"/usr/bin/vim","offset":0,"length":4096,"blocks":[[0,1]]}]}],"mem":null,"warnings":[]}
 //! ```
 
-use crate::domain::{MapSegment, MemStat};
+use crate::domain::{MapKey, MapSegment, MemStat, TouchedBlocks};
 use crate::error::Error;
 use crate::observation::{Observation, ObservationEvent, ScanWarning};
 use serde::{Deserialize, Serialize};
@@ -24,7 +28,10 @@ use std::io::{BufRead, Write};
 use std::path::PathBuf;
 
 const FORMAT: &str = "preload-rs trace";
-const VERSION: u32 = 1;
+/// The version this build writes. Version 1 lacks touched blocks.
+const VERSION: u32 = 2;
+/// The versions this build reads.
+const READABLE: std::ops::RangeInclusive<u32> = 1..=VERSION;
 
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -58,6 +65,17 @@ struct Proc {
     exe: PathBuf,
     pid: u32,
     maps: u64,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    touched: Vec<TouchedMap>,
+}
+
+/// The touched blocks of one map, as runs of `(first block, count)`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+struct TouchedMap {
+    path: PathBuf,
+    offset: u64,
+    length: u64,
+    blocks: Vec<(u64, u64)>,
 }
 
 /// Writes observations to a trace.
@@ -94,13 +112,14 @@ impl<W: Write> TraceWriter<W> {
     ///
     /// The observation must be shaped as `ProcfsScanner` produces it: one
     /// `ObsBegin`, then each process's `ExeSeen` followed by its `MapSeen`
-    /// events stamped with the scan time, at most one `MemStat`, and an
-    /// `ObsEnd` with the same time and id. Anything else is an error, since
-    /// it could not be replayed exactly.
+    /// events stamped with the scan time and then `MapTouched` events for
+    /// some of those maps, at most one `MemStat`, and an `ObsEnd` with the
+    /// same time and id. Anything else is an error, since it could not be
+    /// replayed exactly.
     pub fn write(&mut self, observation: &Observation) -> Result<(), Error> {
         let mut begin = None;
         let mut end = None;
-        let mut procs: Vec<(PathBuf, u32, Vec<MapRange>)> = Vec::new();
+        let mut procs: Vec<(PathBuf, u32, Vec<MapRange>, Vec<TouchedMap>)> = Vec::new();
         let mut mem = None;
 
         for event in observation {
@@ -111,14 +130,17 @@ impl<W: Write> TraceWriter<W> {
                     }
                 }
                 ObservationEvent::ExeSeen { path, pid } => {
-                    procs.push((path.clone(), *pid, Vec::new()));
+                    procs.push((path.clone(), *pid, Vec::new(), Vec::new()));
                 }
                 ObservationEvent::MapSeen { exe_path, map } => {
-                    let Some((exe, _, maps)) = procs.last_mut() else {
+                    let Some((exe, _, maps, touched)) = procs.last_mut() else {
                         return Err(unreplayable("a map before any exe"));
                     };
                     if exe != exe_path {
                         return Err(unreplayable("a map of an exe other than the last one seen"));
+                    }
+                    if !touched.is_empty() {
+                        return Err(unreplayable("a map after a touched map"));
                     }
                     if Some(map.update_time) != begin.map(|(time, _)| time) {
                         return Err(unreplayable("a map not stamped with the scan time"));
@@ -127,6 +149,23 @@ impl<W: Write> TraceWriter<W> {
                         path: map.path.clone(),
                         offset: map.offset,
                         length: map.length,
+                    });
+                }
+                ObservationEvent::MapTouched { map, blocks } => {
+                    let Some((_, _, maps, touched)) = procs.last_mut() else {
+                        return Err(unreplayable("a touched map before any exe"));
+                    };
+                    if !maps.iter().any(|seen| {
+                        (&seen.path, seen.offset, seen.length)
+                            == (&map.path, map.offset, map.length)
+                    }) {
+                        return Err(unreplayable("a touched map its process did not map"));
+                    }
+                    touched.push(TouchedMap {
+                        path: map.path.clone(),
+                        offset: map.offset,
+                        length: map.length,
+                        blocks: blocks.runs(),
                     });
                 }
                 ObservationEvent::MemStat { mem: stat } => {
@@ -159,7 +198,7 @@ impl<W: Write> TraceWriter<W> {
         let mut buf = Vec::new();
         let mut new_sets = HashMap::new();
         let mut scan_procs = Vec::with_capacity(procs.len());
-        for (exe, pid, maps) in procs {
+        for (exe, pid, maps, touched) in procs {
             let known = self.map_sets.get(&maps).or_else(|| new_sets.get(&maps));
             let id = match known {
                 Some(id) => *id,
@@ -176,7 +215,12 @@ impl<W: Write> TraceWriter<W> {
                     id
                 }
             };
-            scan_procs.push(Proc { exe, pid, maps: id });
+            scan_procs.push(Proc {
+                exe,
+                pid,
+                maps: id,
+                touched,
+            });
         }
 
         write_line(
@@ -245,7 +289,7 @@ impl<R: BufRead> TraceReader<R> {
                 .map_err(|err| Error::Trace(format!("unreadable line: {err}")))?;
             match line {
                 Line::Header { format, version } => {
-                    if format != FORMAT || version != VERSION {
+                    if format != FORMAT || !READABLE.contains(&version) {
                         return Err(Error::Trace(format!(
                             "unsupported trace format {format:?} version {version}"
                         )));
@@ -298,6 +342,19 @@ impl<R: BufRead> TraceReader<R> {
                 events.push(ObservationEvent::MapSeen {
                     exe_path: proc.exe.clone(),
                     map: MapSegment::new(map.path.clone(), map.offset, map.length, time),
+                });
+            }
+            for map in proc.touched {
+                let blocks =
+                    TouchedBlocks::from_runs(&map.blocks, map.length).ok_or_else(|| {
+                        Error::Trace(format!(
+                            "touched blocks past the end of {:?} at offset {}",
+                            map.path, map.offset
+                        ))
+                    })?;
+                events.push(ObservationEvent::MapTouched {
+                    map: MapKey::new(map.path, map.offset, map.length),
+                    blocks,
                 });
             }
         }

@@ -375,6 +375,7 @@ impl PreloadEngine {
                 offset: map.offset,
                 length: map.length,
                 update_time: map.update_time,
+                touched: map.touched.clone(),
             });
         }
 
@@ -433,7 +434,8 @@ impl PreloadEngine {
         };
 
         for map in snapshot.state.maps {
-            let segment = MapSegment::new(map.path, map.offset, map.length, map.update_time);
+            let mut segment = MapSegment::new(map.path, map.offset, map.length, map.update_time);
+            segment.touched = map.touched;
             stores.ensure_map(segment);
         }
 

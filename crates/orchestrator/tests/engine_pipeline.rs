@@ -2,7 +2,7 @@
 
 use config::{Config, MemoryPolicy, SortStrategy};
 use orchestrator::clock::SystemClock;
-use orchestrator::domain::{MapSegment, MemStat};
+use orchestrator::domain::{MapSegment, MemStat, TouchedBlocks};
 use orchestrator::observation::{
     DefaultAdmissionPolicy, DefaultModelUpdater, Observation, ObservationEvent, Scanner,
 };
@@ -198,6 +198,10 @@ async fn engine_persists_and_loads_state() {
             exe_path: exe_path.clone(),
             map: MapSegment::new(map_b.clone(), 0, 1024, 10),
         },
+        ObservationEvent::MapTouched {
+            map: MapSegment::new(map_a.clone(), 0, 2048, 10).key(),
+            blocks: TouchedBlocks::from_runs(&[(0, 1)], 2048).unwrap(),
+        },
         ObservationEvent::ObsEnd {
             time: 10,
             scan_id: 1,
@@ -267,13 +271,20 @@ async fn engine_persists_and_loads_state() {
         .map(|(id, _)| id)
         .expect("exe missing after reload");
 
-    let map_paths: std::collections::HashSet<_> = stores
+    // Which parts of a map apps touched is learned over many scans; a restart
+    // must not forget it.
+    let maps: std::collections::HashMap<_, _> = stores
         .exe_maps
         .maps_for_exe(exe_id)
         .filter_map(|map_id| stores.maps.get(map_id))
-        .map(|map| map.path.clone())
+        .map(|map| (map.path.clone(), map.touched.clone()))
         .collect();
 
-    let expected: std::collections::HashSet<_> = [map_a, map_b].into_iter().collect();
-    assert_eq!(map_paths, expected);
+    let expected: std::collections::HashMap<_, _> = [
+        (map_a, TouchedBlocks::from_runs(&[(0, 1)], 2048)),
+        (map_b, None),
+    ]
+    .into_iter()
+    .collect();
+    assert_eq!(maps, expected);
 }

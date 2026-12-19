@@ -45,6 +45,12 @@ pub struct System {
     /// Measure how much of each app's mapped files is in memory when it
     /// starts. Needs Linux 6.5 or newer; on older kernels it turns itself off.
     pub measure_hit_rate: bool,
+
+    /// Learn which parts of each mapped file apps touch, and prefetch only
+    /// those: read each process's touched pages when it is first seen, and
+    /// again every this many cycles. 0 stops sampling; parts learned earlier
+    /// stay in use.
+    pub touched_scan_cycles: u64,
 }
 
 impl Default for System {
@@ -77,6 +83,7 @@ impl Default for System {
             policy_cache_ttl: Duration::from_secs(300),
             policy_cache_capacity: 1024,
             measure_hit_rate: true,
+            touched_scan_cycles: 15,
         }
     }
 }

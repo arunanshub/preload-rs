@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO maps (path, offset, length, update_time, touched) VALUES (?, ?, ?, ?, ?)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 5
+    },
+    "nullable": []
+  },
+  "hash": "bb0b6930c546731b0c563b7aa22776c44afc370321308d52d8ba1f6e07cb401c"
+}
