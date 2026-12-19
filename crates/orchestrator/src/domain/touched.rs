@@ -49,15 +49,13 @@ impl TouchedBlocks {
     /// order.
     pub fn runs(&self) -> Vec<(u64, u64)> {
         let mut runs: Vec<(u64, u64)> = Vec::new();
-        for (index, &bits) in self.words.iter().enumerate() {
-            let mut bits = bits;
-            while bits != 0 {
-                let block = index as u64 * 64 + u64::from(bits.trailing_zeros());
-                bits &= bits - 1;
-                match runs.last_mut() {
-                    Some((first, count)) if *first + *count == block => *count += 1,
-                    _ => runs.push((block, 1)),
-                }
+        // A loop over every block, not one that clears bits until none is
+        // left: a mistake in clearing could then loop, and push, forever.
+        let blocks = self.words.len() as u64 * 64;
+        for block in (0..blocks).filter(|&block| self.contains(block)) {
+            match runs.last_mut() {
+                Some((first, count)) if *first + *count == block => *count += 1,
+                _ => runs.push((block, 1)),
             }
         }
         runs
@@ -117,9 +115,11 @@ impl TouchedBlocks {
             .chunks_exact(8)
             .map(|word| u64::from_le_bytes(word.try_into().expect("chunks of 8 bytes")))
             .collect();
-        while words.last() == Some(&0) {
-            words.pop();
-        }
+        let len = words
+            .iter()
+            .rposition(|&word| word != 0)
+            .map_or(0, |last| last + 1);
+        words.truncate(len);
         let touched = Self { words };
         // Bits past the last block of the map would be bytes the map lacks.
         match touched.runs().last() {
