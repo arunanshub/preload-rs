@@ -42,4 +42,11 @@ exclude_re = [
     # Whether an exe last seen exactly one active window ago is still active.
     # Only a property test that happens to hit that second could tell.
     "replace > with >= in ActiveSet::prune",
+    # The block sort key is offset / st_blksize, and the offset is the next
+    # key, so block order equals offset order. mmap offsets are page-aligned,
+    # so `%` or `*` here, or a different fallback block size, reorders nothing.
+    # The key only carries information once it comes from the file's physical
+    # layout (FIEMAP); drop these two entries then.
+    "replace > with (==|<|>=) in GreedyPrefetchPlanner::sort_meta",
+    "replace / with [%*] in GreedyPrefetchPlanner::sort_meta",
 ]
