@@ -41,3 +41,31 @@ async fn procfs_scanner_observes_current_exe() {
     let has_map = stores.maps.iter().any(|(_, map)| map.path == exe_path);
     assert!(has_map, "expected at least one map for current exe");
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn procfs_scanner_reports_memstat_in_kib() {
+    use orchestrator::observation::{ObservationEvent, Scanner};
+
+    let meminfo = std::fs::read_to_string("/proc/meminfo").expect("read /proc/meminfo");
+    let mem_total_kib: u64 = meminfo
+        .lines()
+        .find_map(|line| line.strip_prefix("MemTotal:"))
+        .and_then(|rest| rest.split_whitespace().next())
+        .and_then(|value| value.parse().ok())
+        .expect("MemTotal in /proc/meminfo");
+
+    let observation = ProcfsScanner.scan(0, 1).expect("scan");
+    let mem = observation
+        .iter()
+        .find_map(|event| match event {
+            ObservationEvent::MemStat { mem } => Some(*mem),
+            _ => None,
+        })
+        .expect("MemStat event");
+
+    // MemTotal is constant for the lifetime of the system.
+    assert_eq!(mem.total, mem_total_kib);
+    assert!(mem.free <= mem.total);
+    assert!(mem.cached <= mem.total);
+}
