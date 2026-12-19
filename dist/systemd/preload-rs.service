@@ -1,0 +1,49 @@
+# preload-rs as a system service. See "Run as a system service" in GUIDE.md,
+# and docs/adr/0012-systemd-service.md for why each setting is here.
+
+[Unit]
+Description=Adaptive readahead daemon
+Documentation=https://github.com/arunanshub/preload-rs/blob/master/GUIDE.md
+After=local-fs.target
+
+[Service]
+Type=exec
+ExecStart=/usr/local/bin/preload-rs --state /var/lib/preload-rs/state.db
+ExecReload=/bin/kill -HUP $MAINPID
+Restart=on-failure
+StateDirectory=preload-rs
+StateDirectoryMode=0700
+UMask=0077
+
+# Prefetching is background work: give way to everything else.
+Nice=19
+IOSchedulingClass=idle
+
+# What preload needs from root, and nothing more:
+#   CAP_SYS_PTRACE       read other users' /proc/<pid>/exe, maps, cwd and root
+#   CAP_DAC_READ_SEARCH  read their pagemap, and files in private directories
+#   CAP_FOWNER           open files it does not own with O_NOATIME
+CapabilityBoundingSet=CAP_SYS_PTRACE CAP_DAC_READ_SEARCH CAP_FOWNER
+NoNewPrivileges=yes
+RestrictAddressFamilies=AF_UNIX
+IPAddressDeny=any
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+# Groups of system calls preload never makes. A call outside the filter
+# fails with EPERM instead of killing the daemon.
+SystemCallArchitectures=native
+SystemCallFilter=~@clock @cpu-emulation @debug @module @mount @obsolete @raw-io @reboot @swap
+SystemCallErrorNumber=EPERM
+
+# Do not add MemoryMax= or MemoryHigh=. The page cache preload fills is
+# charged to this service, so a limit evicts what it prefetched.
+#
+# Do not add ProtectSystem=, ProtectHome=, PrivateTmp=, ProtectProc= or any
+# other setting that gives the service a mount namespace of its own or hides
+# processes. preload must see the files and processes the system sees.
+
+[Install]
+WantedBy=multi-user.target

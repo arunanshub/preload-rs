@@ -50,7 +50,7 @@ engine loop:
 - **SIGHUP** → reload config (rebuilds admission/updater/predictor/planner/prefetcher).
 - **SIGUSR1** → dump current config and state summary.
 - **SIGUSR2** → save state immediately.
-- **Ctrl‑C** → graceful shutdown (save if configured).
+- **SIGTERM** or **SIGINT** (Ctrl‑C) → graceful shutdown (save if configured).
 
 ## Core domain vocabulary
 
