@@ -10,7 +10,7 @@ use crate::persistence::{
 };
 use crate::prediction::{Prediction, Predictor};
 use crate::prefetch::{PrefetchPlanner, PrefetchReport, Prefetcher};
-use crate::stores::Stores;
+use crate::stores::{PruneReport, Stores};
 use config::Config;
 use std::time::{Instant, SystemTime};
 use tokio::sync::mpsc;
@@ -58,7 +58,11 @@ pub struct PreloadEngine {
     stores: Stores,
     scan_id: u64,
     last_save: Instant,
+    last_maintenance: Instant,
 }
+
+/// How often the run loop forgets exes and maps whose files are gone.
+const MAINTENANCE_INTERVAL: std::time::Duration = std::time::Duration::from_secs(60 * 60);
 
 impl PreloadEngine {
     /// Create a new engine with empty state. No persistence is read.
@@ -69,6 +73,7 @@ impl PreloadEngine {
             stores: Stores::default(),
             scan_id: 0,
             last_save: Instant::now(),
+            last_maintenance: Instant::now(),
         })
     }
 
@@ -76,13 +81,16 @@ impl PreloadEngine {
     pub async fn load(config: Config, services: Services) -> Result<Self, Error> {
         let snapshot = services.repo.load().await?;
         let stores = Self::stores_from_snapshot(snapshot, config.model.active_window.as_secs())?;
-        Ok(Self {
+        let mut engine = Self {
             config,
             services,
             stores,
             scan_id: 0,
             last_save: Instant::now(),
-        })
+            last_maintenance: Instant::now(),
+        };
+        engine.prune_missing_files();
+        Ok(engine)
     }
 
     /// Execute a single scan/update/predict/prefetch cycle without sleeping.
@@ -188,6 +196,11 @@ impl PreloadEngine {
                 }
             }
 
+            if self.last_maintenance.elapsed() >= MAINTENANCE_INTERVAL {
+                self.prune_missing_files();
+                self.last_maintenance = Instant::now();
+            }
+
             let autosave = self
                 .config
                 .persistence
@@ -218,6 +231,21 @@ impl PreloadEngine {
     pub async fn save(&self) -> Result<(), Error> {
         let snapshot = Self::snapshot_from_stores(&self.stores);
         self.services.repo.save(&snapshot).await
+    }
+
+    /// Forget exes and maps whose files no longer exist (uninstalled apps,
+    /// libraries replaced by a package upgrade). Without this they stay in the
+    /// model forever and fail to prefetch on every cycle.
+    pub fn prune_missing_files(&mut self) -> PruneReport {
+        let report = self.stores.prune_missing_files(|path| path.exists());
+        if report != PruneReport::default() {
+            info!(
+                exes = report.exes,
+                maps = report.maps,
+                "forgot exes and maps whose files are gone"
+            );
+        }
+        report
     }
 
     /// Read-only access to in-memory stores (useful for tests).

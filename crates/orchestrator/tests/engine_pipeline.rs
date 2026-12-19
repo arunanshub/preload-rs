@@ -168,9 +168,15 @@ async fn engine_tick_flows_through_pipeline() {
 
 #[tokio::test]
 async fn engine_persists_and_loads_state() {
-    let exe_path = PathBuf::from("/test/exe");
-    let map_a = PathBuf::from("/test/map-a");
-    let map_b = PathBuf::from("/test/map-b");
+    // Real files: loading forgets exes and maps whose files no longer exist.
+    let files = tempdir().unwrap();
+    let exe_path = files.path().join("exe");
+    let map_a = files.path().join("map-a");
+    let map_b = files.path().join("map-b");
+    for path in [&exe_path, &map_a, &map_b] {
+        std::fs::write(path, b"").unwrap();
+    }
+    let prefix = format!("{}/", files.path().display());
 
     let observation = vec![
         ObservationEvent::ObsBegin {
@@ -198,8 +204,8 @@ async fn engine_persists_and_loads_state() {
 
     let mut config = Config::default();
     config.model.minsize = 1;
-    config.system.exeprefix = vec!["!/".into(), "/test/".into()];
-    config.system.mapprefix = vec!["!/".into(), "/test/".into()];
+    config.system.exeprefix = vec!["!/".into(), prefix.clone()];
+    config.system.mapprefix = vec!["!/".into(), prefix];
     config.system.dopredict = false;
 
     let dir = tempdir().unwrap();

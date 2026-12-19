@@ -37,6 +37,13 @@ impl ExeStore {
         self.exes.iter()
     }
 
+    /// Remove an exe and its key mapping.
+    pub fn remove(&mut self, id: ExeId) -> Option<Exe> {
+        let exe = self.exes.remove(id)?;
+        self.by_key.remove(&exe.key);
+        Some(exe)
+    }
+
     pub fn keys(&self) -> impl Iterator<Item = &ExeKey> {
         self.by_key.keys()
     }
