@@ -4,3 +4,37 @@
 # nextest runs each test binary's tests in parallel processes, which keeps a
 # mutant's test phase near the 2-3 s a clean run takes.
 test_tool = "nextest"
+
+# The crates test each other: orchestrator tests exercise config defaults and
+# loading, and the CLI's signal test drives the engine's control events. Run
+# every test against every mutant, not only the mutated crate's.
+test_workspace = true
+
+# Each entry skips mutants that no test can catch because the mutated code
+# behaves the same, or because only a real system could tell the difference.
+# Keep this list short: a missed mutant that is not listed here is a gap in the
+# tests. Patterns are regexes matched against the mutant's name.
+exclude_re = [
+    # Debug output only appears in logs.
+    "impl fmt::Debug for",
+    # A hash that ignores its input is still a valid hash: lookups get slower,
+    # never wrong.
+    "impl Hash for",
+    # The real clock's sleep. Tests drive the engine with a manual clock.
+    "<impl Clock for SystemClock>::sleep",
+    # The default log level for each -v count.
+    "in init_tracing",
+    # The no-op prefetcher already returns an empty report.
+    "<impl Prefetcher for NoopPrefetcher>::execute",
+    # O_NOCTTY and O_NOATIME share no bits, so `^` equals `|`. Dropping them
+    # changes only access times, which no test can observe.
+    "replace \\| with [&^] in PosixFadvisePrefetcher::readahead",
+    # A dwell time of exactly 0 always comes with transition probabilities of
+    # 0, so `&&` scores the same as `||` here.
+    "replace \\|\\| with && in MarkovPredictor::p_needed",
+    # Decides only whether to log the result of a prune.
+    "replace != with == in PreloadEngine::prune_missing_files",
+    # The repository opens state_path once, at startup. This guard only keeps
+    # the config that SIGUSR1 logs in line with it.
+    "replace != with == in PreloadEngine::apply_reload",
+]
