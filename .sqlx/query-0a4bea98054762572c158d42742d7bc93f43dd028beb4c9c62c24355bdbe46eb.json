@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO exes (id, path, total_running_time, last_seen_time, running, launches_by_hour) VALUES (?, ?, ?, ?, ?, ?)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 6
+    },
+    "nullable": []
+  },
+  "hash": "0a4bea98054762572c158d42742d7bc93f43dd028beb4c9c62c24355bdbe46eb"
+}

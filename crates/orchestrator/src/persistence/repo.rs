@@ -2,6 +2,7 @@
 
 use crate::domain::{HOURS_PER_WEEK, HourCounts, MarkovState, TouchedBlocks};
 use crate::error::Error;
+use crate::persistence::edge_rows::{EdgeRows, decode_edge_row};
 use crate::persistence::{
     ExeMapRecord, ExeRecord, MapRecord, MarkovRecord, SNAPSHOT_SCHEMA_VERSION, SnapshotMeta,
     StateSnapshot, StoresSnapshot,
@@ -9,6 +10,7 @@ use crate::persistence::{
 use async_trait::async_trait;
 use sqlx::SqlitePool;
 use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions};
+use std::collections::HashMap;
 use std::fs::{self, OpenOptions, Permissions};
 use std::io;
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
@@ -97,6 +99,9 @@ impl SqliteRepository {
         sqlx::query!("DELETE FROM markovs")
             .execute(&mut *tx)
             .await?;
+        sqlx::query!("DELETE FROM exe_edges")
+            .execute(&mut *tx)
+            .await?;
 
         let meta = &snapshot.meta;
         let created_at = meta
@@ -122,14 +127,16 @@ impl SqliteRepository {
         .execute(&mut *tx)
         .await?;
 
-        for exe in &snapshot.state.exes {
+        for (id, exe) in snapshot.state.exes.iter().enumerate() {
+            let id = id as i64;
             let path = exe.path.to_string_lossy().to_string();
             let total_running_time = exe.total_running_time as i64;
             let last_seen_time = exe.last_seen_time.map(|v| v as i64);
             let launches_by_hour = hour_counts_to_blob(&exe.launches_by_hour)?;
             sqlx::query!(
-                "INSERT INTO exes (path, total_running_time, last_seen_time, running, launches_by_hour) \
-                 VALUES (?, ?, ?, ?, ?)",
+                "INSERT INTO exes (id, path, total_running_time, last_seen_time, running, launches_by_hour) \
+                 VALUES (?, ?, ?, ?, ?, ?)",
+                id,
                 path,
                 total_running_time,
                 last_seen_time,
@@ -177,43 +184,25 @@ impl SqliteRepository {
             .await?;
         }
 
-        for markov in &snapshot.state.markov_edges {
-            let ttl: Vec<u8> = rkyv::to_bytes::<rkyv::rancor::Error>(&markov.time_to_leave)
-                .map_err(|err| Error::RkyvSerialize(err.to_string()))?
-                .into();
-            let tp: Vec<u8> = rkyv::to_bytes::<rkyv::rancor::Error>(&markov.transition_prob)
-                .map_err(|err| Error::RkyvSerialize(err.to_string()))?
-                .into();
-            let exe_a = markov.exe_a.to_string_lossy().to_string();
-            let exe_b = markov.exe_b.to_string_lossy().to_string();
-            let both_running_time = markov.both_running_time as i64;
-            let state = markov.state.map(|state| state.index() as i64);
-            let last_change_time = markov.last_change_time.map(|time| time as i64);
-            let state_last_left: Option<Vec<u8>> = markov
-                .state_last_left
-                .map(|times| {
-                    rkyv::to_bytes::<rkyv::rancor::Error>(&times)
-                        .map(Vec::from)
-                        .map_err(|err| Error::RkyvSerialize(err.to_string()))
-                })
-                .transpose()?;
+        let edge_rows = EdgeRows::new(&snapshot.state);
+        for (exe_id, edges) in edge_rows.rows() {
+            let exe_id = i64::from(exe_id);
             sqlx::query!(
-                "INSERT INTO markovs (exe_a, exe_b, time_to_leave, transition_prob, both_running_time, \
-                 state, last_change_time, state_last_left) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-                exe_a,
-                exe_b,
-                ttl,
-                tp,
-                both_running_time,
-                state,
-                last_change_time,
-                state_last_left
+                "INSERT INTO exe_edges (exe_id, edges) VALUES (?, ?)",
+                exe_id,
+                edges
             )
             .execute(&mut *tx)
             .await?;
         }
 
         tx.commit().await?;
+        // SQLite keeps the write-ahead log at its largest size for reuse, and
+        // a save rewrites the whole model: copy the log into the database and
+        // empty it, so the model takes its size on disk once, not twice.
+        sqlx::query("PRAGMA wal_checkpoint(TRUNCATE)")
+            .execute(&self.pool)
+            .await?;
         debug!(path = %self.path.display(), "snapshot persisted");
         Ok(())
     }
@@ -256,12 +245,20 @@ impl SqliteRepository {
         }
 
         let rows = sqlx::query!(
-            "SELECT path as \"path!\", total_running_time as \"total_running_time!\", last_seen_time, \
+            "SELECT id, path as \"path!\", total_running_time as \"total_running_time!\", last_seen_time, \
              running as \"running!: bool\", launches_by_hour FROM exes"
         )
             .fetch_all(&self.pool)
             .await?;
+        // Edges name exes by the id of the last save, or by path in a
+        // database from before ids.
+        let mut index_by_id = HashMap::new();
+        let mut index_by_path = HashMap::new();
         for row in rows {
+            if let Some(id) = row.id {
+                index_by_id.insert(id, state.exes.len());
+            }
+            index_by_path.insert(row.path.clone(), state.exes.len());
             state.exes.push(ExeRecord {
                 path: PathBuf::from(row.path),
                 total_running_time: row.total_running_time as u64,
@@ -310,6 +307,36 @@ impl SqliteRepository {
             });
         }
 
+        let rows = sqlx::query!("SELECT exe_id as \"exe_id!\", edges as \"edges!\" FROM exe_edges")
+            .fetch_all(&self.pool)
+            .await?;
+        for row in rows {
+            // A row preload did not write is dropped: its edges are rebuilt
+            // as the exes run again.
+            let (Some(&exe_a), Some(edges)) =
+                (index_by_id.get(&row.exe_id), decode_edge_row(&row.edges))
+            else {
+                continue;
+            };
+            for (other, edge) in edges {
+                let Some(&exe_b) = index_by_id.get(&i64::from(other)) else {
+                    continue;
+                };
+                state.markov_edges.push(MarkovRecord {
+                    exe_a,
+                    exe_b,
+                    time_to_leave: edge.time_to_leave,
+                    transition_prob: edge.transition_prob,
+                    both_running_time: edge.both_running_time,
+                    state: Some(edge.state),
+                    last_change_time: Some(edge.last_change_time),
+                    state_last_left: Some(edge.state_last_left),
+                });
+            }
+        }
+
+        // Edges as versions before `exe_edges` saved them: a row each, naming
+        // the exes by path.
         let rows = sqlx::query!(
             "SELECT exe_a as \"exe_a!\", exe_b as \"exe_b!\", time_to_leave as \"time_to_leave!\", \
              transition_prob as \"transition_prob!\", both_running_time as \"both_running_time!\", \
@@ -318,6 +345,14 @@ impl SqliteRepository {
         .fetch_all(&self.pool)
         .await?;
         for row in rows {
+            let index = |path: String| {
+                index_by_path
+                    .get(&path)
+                    .copied()
+                    .ok_or_else(|| Error::ExeMissing(PathBuf::from(path)))
+            };
+            let exe_a = index(row.exe_a)?;
+            let exe_b = index(row.exe_b)?;
             let ttl = row.time_to_leave;
             let tp = row.transition_prob;
             let time_to_leave: [f32; 4] = rkyv::from_bytes::<[f32; 4], rkyv::rancor::Error>(&ttl)
@@ -326,8 +361,8 @@ impl SqliteRepository {
                 rkyv::from_bytes::<[[f32; 4]; 4], rkyv::rancor::Error>(&tp)
                     .map_err(|err| Error::RkyvDeserialize(err.to_string()))?;
             state.markov_edges.push(MarkovRecord {
-                exe_a: PathBuf::from(row.exe_a),
-                exe_b: PathBuf::from(row.exe_b),
+                exe_a,
+                exe_b,
                 time_to_leave,
                 transition_prob,
                 both_running_time: row.both_running_time as u64,

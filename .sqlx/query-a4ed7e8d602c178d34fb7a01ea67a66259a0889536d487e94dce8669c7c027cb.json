@@ -6,27 +6,57 @@
       {
         "name": "exe_path!",
         "ordinal": 0,
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "exe_maps",
+            "name": "exe_path"
+          }
+        }
       },
       {
         "name": "map_path!",
         "ordinal": 1,
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "exe_maps",
+            "name": "map_path"
+          }
+        }
       },
       {
         "name": "map_offset!",
         "ordinal": 2,
-        "type_info": "Integer"
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "exe_maps",
+            "name": "map_offset"
+          }
+        }
       },
       {
         "name": "map_length!",
         "ordinal": 3,
-        "type_info": "Integer"
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "exe_maps",
+            "name": "map_length"
+          }
+        }
       },
       {
         "name": "prob!",
         "ordinal": 4,
-        "type_info": "Float"
+        "type_info": "Float",
+        "origin": {
+          "Table": {
+            "table": "exe_maps",
+            "name": "prob"
+          }
+        }
       }
     ],
     "parameters": {
