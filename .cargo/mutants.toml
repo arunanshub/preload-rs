@@ -38,6 +38,9 @@ exclude_re = [
     # A dwell time of exactly 0 always comes with transition probabilities of
     # 0, so `&&` scores the same as `||` here.
     "replace \\|\\| with && in MarkovPredictor::p_needed",
+    # Starting the pairs of running exes at `i * 1` adds each exe paired with
+    # itself, and the graph has no such edge.
+    "replace \\+ with \\* in <impl ModelUpdater for DefaultModelUpdater>::apply",
     # Decides only whether to log the result of a prune.
     "replace != with == in PreloadEngine::prune_missing_files",
     # The repository opens state_path once, at startup. This guard only keeps

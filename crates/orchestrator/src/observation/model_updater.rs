@@ -1,11 +1,11 @@
 #![forbid(unsafe_code)]
 
-use crate::domain::{ExeKey, MapKey, MarkovState};
+use crate::domain::{ExeId, ExeKey, MapKey, MarkovState};
 use crate::error::Error;
 use crate::observation::{
     AdmissionDecision, AdmissionPolicy, CandidateExe, Completeness, Observation, ObservationEvent,
 };
-use crate::stores::Stores;
+use crate::stores::{EdgeKey, Stores};
 use config::Config;
 use std::collections::{HashMap, HashSet};
 use tracing::{debug, trace};
@@ -148,11 +148,13 @@ impl ModelUpdater for DefaultModelUpdater {
 
         // Update running flags and transitions.
         let mut launched = Vec::new();
+        let mut changed = Vec::new();
         let exe_ids: Vec<_> = stores.exes.iter().map(|(id, _)| id).collect();
         for exe_id in exe_ids {
             if let Some(exe_mut) = stores.exes.get_mut(exe_id) {
                 let is_running = running_paths.contains(exe_mut.key.path());
                 if exe_mut.running != is_running {
+                    changed.push(exe_id);
                     if is_running {
                         delta.running_now.push(exe_mut.key.clone());
                         // An exe seen for the first time may have been
@@ -171,46 +173,67 @@ impl ModelUpdater for DefaultModelUpdater {
             }
         }
 
-        // Update active set (lazy Markov edges).
+        // Update the active set. The graph keeps an edge for each pair of
+        // active exes, and every edge is in the state its exes were in at
+        // the last scan. So only the edges of exes that left, joined, started
+        // or stopped need work: each of those is one pass over the active
+        // set, not one over every pair.
         stores.active.update(active_exe_ids.iter().copied(), now);
-        let _removed = stores.active.prune(now, self.active_window);
+        let left = stores.active.prune(now, self.active_window);
+        let joined = stores.active.take_joined();
         let active = stores.active.exes();
-        stores.markov.prune_inactive(&active);
 
-        // Ensure edges among active exes.
-        let active_vec: Vec<_> = active.iter().copied().collect();
-        for i in 0..active_vec.len() {
-            for j in (i + 1)..active_vec.len() {
-                let a = active_vec[i];
-                let b = active_vec[j];
-                let state = {
-                    let a_running = stores.exes.get(a).map(|e| e.running).unwrap_or(false);
-                    let b_running = stores.exes.get(b).map(|e| e.running).unwrap_or(false);
-                    MarkovState::from_running(a_running, b_running)
-                };
-                if stores.ensure_markov_edge(a, b, now, state)
-                    && let (Some(a_exe), Some(b_exe)) = (stores.exes.get(a), stores.exes.get(b))
-                {
-                    delta.new_edges.push((a_exe.key.clone(), b_exe.key.clone()));
+        // An edge of an exe that left joins it to an exe that was active
+        // before this scan, which is active now or left too.
+        for &gone in &left {
+            for &other in active.iter().chain(&left) {
+                stores.markov.remove(EdgeKey::new(gone, other));
+            }
+        }
+
+        let running = |stores: &Stores, id| stores.exes.get(id).is_some_and(|exe| exe.running);
+        let mut moved: Vec<ExeId> = joined.into_iter().chain(changed).collect();
+        moved.retain(|id| active.contains(id));
+        moved.sort_unstable();
+        moved.dedup();
+        for &exe in &moved {
+            for &other in &active {
+                if other == exe {
+                    continue;
+                }
+                let key = EdgeKey::new(exe, other);
+                let state =
+                    MarkovState::from_running(running(stores, key.a()), running(stores, key.b()));
+                if let Some(edge) = stores.markov.get_mut(key) {
+                    edge.update_state(state, now, self.decay);
+                } else {
+                    stores.ensure_markov_edge(key.a(), key.b(), now, state);
+                    if let (Some(a_exe), Some(b_exe)) =
+                        (stores.exes.get(key.a()), stores.exes.get(key.b()))
+                    {
+                        delta.new_edges.push((a_exe.key.clone(), b_exe.key.clone()));
+                    }
                 }
             }
         }
 
         // Accounting time updates.
         let period = now.saturating_sub(stores.last_accounting_time);
+        let mut running_exes = Vec::new();
         let exe_ids: Vec<_> = stores.exes.iter().map(|(id, _)| id).collect();
         for exe_id in exe_ids {
             if let Some(exe_mut) = stores.exes.get_mut(exe_id)
                 && exe_mut.running
             {
                 exe_mut.total_running_time = exe_mut.total_running_time.saturating_add(period);
+                running_exes.push(exe_id);
             }
         }
-        for (key, edge) in stores.markov.iter_mut() {
-            let a_running = stores.exes.get(key.a()).map(|e| e.running).unwrap_or(false);
-            let b_running = stores.exes.get(key.b()).map(|e| e.running).unwrap_or(false);
-            if a_running && b_running {
-                edge.both_running_time = edge.both_running_time.saturating_add(period);
+        for (i, &a) in running_exes.iter().enumerate() {
+            for &b in &running_exes[i + 1..] {
+                if let Some(edge) = stores.markov.get_mut(EdgeKey::new(a, b)) {
+                    edge.both_running_time = edge.both_running_time.saturating_add(period);
+                }
             }
         }
         stores.last_accounting_time = now;
@@ -233,14 +256,6 @@ impl ModelUpdater for DefaultModelUpdater {
                     exe.launches_by_hour.add(hour, 1.0);
                 }
             }
-        }
-
-        // Update Markov transitions.
-        for (key, edge) in stores.markov.iter_mut() {
-            let a_running = stores.exes.get(key.a()).map(|e| e.running).unwrap_or(false);
-            let b_running = stores.exes.get(key.b()).map(|e| e.running).unwrap_or(false);
-            let new_state = MarkovState::from_running(a_running, b_running);
-            edge.update_state(new_state, now, self.decay);
         }
 
         stores.model_time = now;
