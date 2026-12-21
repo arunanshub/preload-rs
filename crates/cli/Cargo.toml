@@ -6,6 +6,7 @@ license.workspace = true
 
 [dependencies]
 clap.workspace = true
+clap.features = ["wrap_help"]
 tracing.workspace = true
 tracing-subscriber.workspace = true
 tokio.workspace = true
