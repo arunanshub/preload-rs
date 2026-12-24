@@ -54,7 +54,7 @@ jobs:
           toolchain: 1.100.1
 
       - name: Install cross and cosign
-        uses: taiki-e/install-action@4fead11d320dd82fe0017341561c0da863a5896b # v2.91.7
+        uses: taiki-e/install-action@f3a5dec8ce3745cc672898b7480dc5425573cb87 # v2.91.8
         with:
           tool: cross@0.2.5,cosign@3.1.7
           fallback: none
